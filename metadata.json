@@ -1,0 +1,6 @@
+{
+  "name": "Aegis Lock",
+  "description": "App locker for Android protecting both user and system apps with PIN, biometrics, configurable re-lock timing, and Quick Lock Profiles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

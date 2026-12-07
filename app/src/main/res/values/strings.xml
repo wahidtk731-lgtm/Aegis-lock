@@ -1,0 +1,104 @@
+<resources>
+    <string name="app_name">Aegis Lock</string>
+    <string name="vault_tagline">User &amp; System App Vault</string>
+
+    <!-- Navigation -->
+    <string name="nav_vault">Vault</string>
+    <string name="nav_apps">Apps</string>
+    <string name="nav_profiles">Profiles</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Onboarding & PIN -->
+    <string name="setup_title">Initialize Vault PIN</string>
+    <string name="setup_subtitle">Create a 4 to 6 digit master PIN to guard your apps and system controls.</string>
+    <string name="setup_confirm_title">Confirm Master PIN</string>
+    <string name="setup_confirm_subtitle">Re-enter your PIN to seal the vault.</string>
+    <string name="setup_pin_mismatch">PINs did not match. Try again.</string>
+    <string name="setup_pin_too_short">Enter at least 4 digits.</string>
+    <string name="setup_continue">Continue</string>
+    <string name="setup_seal_vault">Seal Vault</string>
+    <string name="unlock_vault_title">Unlock Aegis Lock</string>
+    <string name="unlock_app_subtitle">Enter PIN or authenticate with biometrics</string>
+    <string name="unlock_wrong_pin">Incorrect PIN</string>
+    <string name="unlock_cooldown_active">Too many attempts. Try again in %1$ds</string>
+    <string name="biometric_prompt_title">Aegis Lock</string>
+    <string name="biometric_prompt_subtitle">Verify your identity to unlock</string>
+    <string name="biometric_use_pin">Use PIN</string>
+    <string name="action_biometric">Use Biometrics</string>
+    <string name="action_backspace">Backspace</string>
+    <string name="action_confirm">Confirm</string>
+
+    <!-- Vault Dashboard -->
+    <string name="shield_status_armed">SHIELD ARMED</string>
+    <string name="shield_status_setup">SETUP REQUIRED</string>
+    <string name="shield_status_paused">SHIELD PAUSED</string>
+    <string name="shield_armed_desc">Real-time lock guard is monitoring user and system apps.</string>
+    <string name="shield_setup_desc">Grant required Android permissions below to arm live protection.</string>
+    <string name="shield_paused_desc">Protection is paused. Toggle shield on to enforce locks.</string>
+    <string name="stat_locked_total">Protected</string>
+    <string name="stat_system_apps">System Apps</string>
+    <string name="stat_user_apps">User Apps</string>
+    <string name="action_lock_all_now">Lock All Now</string>
+    <string name="action_test_lock">Test Lock Gate</string>
+    <string name="permissions_hub_title">Permission Readiness</string>
+    <string name="perm_usage_title">Usage Access</string>
+    <string name="perm_usage_desc">Detects when a locked user or system app opens.</string>
+    <string name="perm_overlay_title">Display Over Other Apps</string>
+    <string name="perm_overlay_desc">Raises the PIN &amp; biometric gate immediately over locked apps.</string>
+    <string name="perm_notif_title">Protection Notification</string>
+    <string name="perm_notif_desc">Keeps the vault monitor active and adds a quick Lock All control.</string>
+    <string name="perm_granted">Active</string>
+    <string name="perm_grant">Enable</string>
+
+    <!-- Apps -->
+    <string name="apps_search_hint">Search apps or package IDs…</string>
+    <string name="filter_all">All</string>
+    <string name="filter_system">System</string>
+    <string name="filter_user">User</string>
+    <string name="filter_locked">Locked</string>
+    <string name="badge_system">SYSTEM</string>
+    <string name="system_essentials_title">System Essentials</string>
+    <string name="system_essentials_subtitle">Guard critical Android controls from tampering</string>
+    <string name="apps_empty_title">No matching apps</string>
+    <string name="apps_empty_desc">Try clearing your search or switching to another filter tab.</string>
+    <string name="profile_override_banner">Profile active: %1$s — individual toggles also update protection.</string>
+
+    <!-- Profiles -->
+    <string name="profiles_title">Quick Lock Profiles</string>
+    <string name="profiles_subtitle">Switch curated user &amp; system app lock sets in one tap.</string>
+    <string name="profile_new">New Profile</string>
+    <string name="profile_active_badge">ACTIVE</string>
+    <string name="profile_activate">Activate</string>
+    <string name="profile_deactivate">Deactivate</string>
+    <string name="profile_apps_count">%1$d apps (%2$d system)</string>
+    <string name="profile_editor_create">Create Lock Profile</string>
+    <string name="profile_editor_edit">Edit Profile</string>
+    <string name="profile_name_label">Profile Name</string>
+    <string name="profile_desc_label">Description</string>
+    <string name="profile_save">Save Profile</string>
+    <string name="profile_delete">Delete</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Vault Settings</string>
+    <string name="settings_relock_title">Automatic Re-Lock Timing</string>
+    <string name="relock_immediate">Immediate</string>
+    <string name="relock_immediate_desc">Re-lock as soon as you leave the unlocked app.</string>
+    <string name="relock_screen_off">When Screen Turns Off</string>
+    <string name="relock_screen_off_desc">Stay unlocked until your phone screen locks.</string>
+    <string name="relock_timer">Timed Grace Period</string>
+    <string name="relock_timer_desc">Stay unlocked for a chosen duration before re-locking.</string>
+    <string name="settings_auth_title">Authentication</string>
+    <string name="settings_biometric_title">Biometric Unlock</string>
+    <string name="settings_biometric_desc">Use fingerprint or face unlock alongside your PIN.</string>
+    <string name="settings_biometric_unavailable">Biometric hardware is not enrolled on this device.</string>
+    <string name="settings_change_pin">Change Master PIN</string>
+    <string name="settings_change_pin_desc">Update your 4 to 6 digit vault passcode.</string>
+    <string name="settings_test_gate">Preview Lock Screen</string>
+    <string name="settings_test_gate_desc">Test your PIN and biometric lock screen right now.</string>
+
+    <!-- Notification & Service -->
+    <string name="notif_channel_name">Aegis Lock Guard</string>
+    <string name="notif_channel_desc">Maintains active lock protection for user and system apps.</string>
+    <string name="notif_title">Aegis Lock Active</string>
+    <string name="notif_text_count">Protecting %1$d apps (%2$d system)</string>
+</resources>
