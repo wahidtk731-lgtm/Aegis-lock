@@ -1,4 +1,4 @@
-name: Build Direct APK Release
+name: Build Debug APK
 
 on:
   workflow_dispatch:
@@ -6,12 +6,9 @@ on:
     branches:
       - main
 
-permissions:
-  contents: write
-
 jobs:
   build:
-    name: Build & Publish Raw APK
+    name: Assemble Debug APK
     runs-on: ubuntu-latest
 
     steps:
@@ -49,15 +46,9 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug
 
-      - name: Publish direct APK file to GitHub Releases (no ZIP)
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cp app/build/outputs/apk/debug/app-debug.apk AegisLock.apk
-          if gh release view latest-apk >/dev/null 2>&1; then
-            gh release upload latest-apk AegisLock.apk --clobber
-          else
-            gh release create latest-apk AegisLock.apk \
-              --title "Aegis Lock Latest APK" \
-              --notes "Direct APK download (no ZIP archive). Tap AegisLock.apk below to download and install."
-          fi
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
