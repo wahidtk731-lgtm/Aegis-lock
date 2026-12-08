@@ -1,80 +1,71 @@
 package com.example.system
 
-import android.Manifest
-import android.app.AppOpsManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
-import android.os.Build
-import android.os.Process
 import android.provider.Settings
-import androidx.core.content.ContextCompat
+import android.text.TextUtils
+import com.example.R
 import com.example.data.model.PermissionSnapshot
+import com.example.security.AegisDeviceAdminReceiver
+import com.example.service.AppLockAccessibilityService
 
 object PermissionHelper {
 
     fun snapshot(context: Context): PermissionSnapshot {
         return PermissionSnapshot(
-            hasUsageStats = hasUsageStatsPermission(context),
-            hasOverlay = hasOverlayPermission(context),
-            hasNotifications = hasNotificationPermission(context)
+            isAccessibilityEnabled = isAccessibilityServiceEnabled(context),
+            isDeviceAdminActive = isDeviceAdminActive(context)
         )
     }
 
-    fun hasUsageStatsPermission(context: Context): Boolean {
-        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager
+    fun isAccessibilityServiceEnabled(context: Context): Boolean {
+        if (AppLockAccessibilityService.isConnected.value) return true
+        val expected = ComponentName(context, AppLockAccessibilityService::class.java)
+        val enabledServices = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabledServices)
+        while (splitter.hasNext()) {
+            val flattened = splitter.next()
+            val candidate = ComponentName.unflattenFromString(flattened)
+            if (candidate == expected) return true
+        }
+        return false
+    }
+
+    fun isDeviceAdminActive(context: Context): Boolean {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
             ?: return false
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                Process.myUid(),
-                context.packageName
-            )
-        }
-        return if (mode == AppOpsManager.MODE_DEFAULT) {
-            context.checkCallingOrSelfPermission(Manifest.permission.PACKAGE_USAGE_STATS) ==
-                PackageManager.PERMISSION_GRANTED
-        } else {
-            mode == AppOpsManager.MODE_ALLOWED
-        }
+        val admin = ComponentName(context, AegisDeviceAdminReceiver::class.java)
+        return dpm.isAdminActive(admin)
     }
 
-    fun hasOverlayPermission(context: Context): Boolean {
-        return Settings.canDrawOverlays(context)
-    }
-
-    fun hasNotificationPermission(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
-    }
-
-    fun createUsageAccessIntent(context: Context): Intent {
-        val direct = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
-            data = Uri.parse("package:${context.packageName}")
+    fun createAccessibilitySettingsIntent(): Intent {
+        return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        return if (direct.resolveActivity(context.packageManager) != null) {
-            direct
-        } else {
-            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    fun createEnableDeviceAdminIntent(context: Context): Intent {
+        val admin = ComponentName(context, AegisDeviceAdminReceiver::class.java)
+        return Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin)
+            putExtra(
+                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                context.getString(R.string.device_admin_explanation)
+            )
         }
     }
 
-    fun createOverlayIntent(context: Context): Intent {
-        return Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:${context.packageName}")
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun disableDeviceAdmin(context: Context) {
+        val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            ?: return
+        val admin = ComponentName(context, AegisDeviceAdminReceiver::class.java)
+        runCatching { dpm.removeActiveAdmin(admin) }
     }
 }

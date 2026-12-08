@@ -1,17 +1,22 @@
 <resources>
     <string name="app_name">Aegis Lock</string>
 
+    <!-- Accessibility & Device Admin System Descriptions -->
+    <string name="accessibility_service_description">Detects when a locked user or system app opens so Aegis Lock can show your frosted PIN lock directly over it without background polling or notifications. Screen content is never read.</string>
+    <string name="device_admin_description">Prevents Aegis Lock from being uninstalled without your PIN.</string>
+    <string name="device_admin_explanation">Enables Uninstall Protection so Aegis Lock cannot be removed without unlocking Settings with your PIN.</string>
+
     <!-- PIN Setup & Unlock -->
     <string name="setup_title">Create a PIN</string>
-    <string name="setup_subtitle">Choose a 4 to 6 digit PIN to lock your apps.</string>
-    <string name="setup_confirm_title">Confirm your PIN</string>
-    <string name="setup_confirm_subtitle">Enter the same PIN once more to finish.</string>
+    <string name="setup_subtitle">Set a 4 to 6 digit PIN to lock your apps.</string>
+    <string name="setup_confirm_title">Confirm PIN</string>
+    <string name="setup_confirm_subtitle">Re-enter your PIN to finish setup.</string>
     <string name="setup_pin_mismatch">PINs do not match. Try again.</string>
     <string name="setup_pin_too_short">Enter at least 4 digits.</string>
     <string name="setup_continue">Continue</string>
     <string name="setup_done">Done</string>
-    <string name="unlock_vault_title">Enter PIN</string>
-    <string name="unlock_app_subtitle">Unlock with PIN or biometrics</string>
+    <string name="unlock_vault_title">Aegis Lock</string>
+    <string name="unlock_app_subtitle">Enter PIN or use biometrics</string>
     <string name="unlock_cooldown_active">Too many tries. Wait %1$ds</string>
     <string name="biometric_prompt_title">Aegis Lock</string>
     <string name="biometric_prompt_subtitle">Verify your identity to unlock</string>
@@ -21,31 +26,29 @@
     <string name="action_confirm">Confirm</string>
 
     <!-- Apps Screen -->
-    <string name="apps_search_hint">Search apps…</string>
+    <string name="apps_search_hint">Search user &amp; system apps</string>
     <string name="filter_all">All</string>
     <string name="filter_system">System</string>
     <string name="filter_user">User</string>
     <string name="filter_locked">Locked</string>
     <string name="badge_system">System</string>
     <string name="apps_empty_title">No apps found</string>
-    <string name="apps_empty_desc">Try a different search or filter.</string>
-    <string name="perm_banner_title">Turn on Android permission</string>
-    <string name="perm_usage_short">Allow Usage Access</string>
-    <string name="perm_overlay_short">Allow Display Over Apps</string>
+    <string name="apps_empty_desc">Try another search or filter.</string>
+    <string name="guard_setup_title">Turn on App Lock Guard</string>
+    <string name="guard_setup_desc">Enable Aegis Lock in Accessibility to lock apps directly on screen with zero notification.</string>
+    <string name="guard_setup_action">Enable Now</string>
 
-    <!-- Minimal Settings -->
+    <!-- Settings Screen -->
     <string name="settings_title">Settings</string>
-    <string name="settings_protection_title">App Lock</string>
-    <string name="settings_protection_desc">Lock selected user and system apps automatically.</string>
+    <string name="settings_guard_title">App Lock Guard</string>
+    <string name="settings_guard_on">Active · Zero notification</string>
+    <string name="settings_guard_off">Off · Tap to enable in Accessibility</string>
+    <string name="settings_uninstall_title">Uninstall Protection</string>
+    <string name="settings_uninstall_on">Protected · Blocks uninstall &amp; guards Settings</string>
+    <string name="settings_uninstall_off">Prevent uninstalling Aegis Lock without your PIN</string>
     <string name="settings_biometric_title">Biometric Unlock</string>
-    <string name="settings_biometric_desc">Use fingerprint or face unlock instead of typing PIN.</string>
-    <string name="settings_biometric_unavailable">No biometrics set up on this device.</string>
+    <string name="settings_biometric_desc">Use fingerprint or face unlock over locked apps</string>
+    <string name="settings_biometric_unavailable">No biometrics set up on this device</string>
     <string name="settings_change_pin">Change PIN</string>
-    <string name="settings_change_pin_desc">Update your 4 to 6 digit lock PIN.</string>
-
-    <!-- Service Notification -->
-    <string name="notif_channel_name">App Lock Protection</string>
-    <string name="notif_channel_desc">Keeps selected user and system apps locked.</string>
-    <string name="notif_title">Aegis Lock is on</string>
-    <string name="notif_text_count">Protecting %1$d apps (%2$d system)</string>
+    <string name="settings_change_pin_desc">Update your 4 to 6 digit lock PIN</string>
 </resources>

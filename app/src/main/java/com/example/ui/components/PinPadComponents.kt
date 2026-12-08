@@ -26,8 +26,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -64,6 +62,7 @@ fun PinVaultGateLayout(
     errorMessage: String?,
     lockoutRemainingSec: Long,
     showBiometricButton: Boolean,
+    isOverlayMode: Boolean = false,
     confirmButtonLabel: String? = null,
     headerContent: @Composable (() -> Unit)? = null,
     extraBottomContent: @Composable (() -> Unit)? = null,
@@ -73,19 +72,67 @@ fun PinVaultGateLayout(
     onBiometricClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val contentBlock: @Composable () -> Unit = {
+        PinGateInnerContent(
+            title = title,
+            subtitle = subtitle,
+            pin = pin,
+            expectedLength = expectedLength,
+            allowVariableLength = allowVariableLength,
+            errorMessage = errorMessage,
+            lockoutRemainingSec = lockoutRemainingSec,
+            showBiometricButton = showBiometricButton,
+            confirmButtonLabel = confirmButtonLabel,
+            headerContent = headerContent,
+            extraBottomContent = extraBottomContent,
+            onDigitPress = onDigitPress,
+            onBackspace = onBackspace,
+            onConfirm = onConfirm,
+            onBiometricClick = onBiometricClick
+        )
+    }
+
+    if (isOverlayMode) {
+        LiquidGlassOverlayVeil(modifier = modifier) {
+            contentBlock()
+        }
+    } else {
+        LiquidGlassBackdrop(modifier = modifier) {
+            contentBlock()
+        }
+    }
+}
+
+@Composable
+private fun PinGateInnerContent(
+    title: String,
+    subtitle: String,
+    pin: String,
+    expectedLength: Int,
+    allowVariableLength: Boolean,
+    errorMessage: String?,
+    lockoutRemainingSec: Long,
+    showBiometricButton: Boolean,
+    confirmButtonLabel: String?,
+    headerContent: @Composable (() -> Unit)?,
+    extraBottomContent: @Composable (() -> Unit)?,
+    onDigitPress: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onConfirm: () -> Unit,
+    onBiometricClick: () -> Unit
+) {
     val glass = LocalLiquidGlass.current
 
-    LiquidGlassBackdrop(modifier = modifier) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 20.dp)
-                .widthIn(max = 400.dp)
-                .align(Alignment.Center),
+                .padding(horizontal = 26.dp, vertical = 22.dp)
+                .widthIn(max = 400.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -97,7 +144,7 @@ fun PinVaultGateLayout(
                     LiquidGlassCard(
                         shape = CircleShape,
                         elevated = true,
-                        modifier = Modifier.size(64.dp)
+                        modifier = Modifier.size(68.dp)
                     ) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
@@ -107,7 +154,7 @@ fun PinVaultGateLayout(
                                 imageVector = Icons.Rounded.Lock,
                                 contentDescription = stringResource(R.string.app_name),
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(30.dp)
                             )
                         }
                     }
@@ -121,7 +168,7 @@ fun PinVaultGateLayout(
                     color = MaterialTheme.colorScheme.onBackground,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
@@ -131,7 +178,7 @@ fun PinVaultGateLayout(
 
                 Spacer(modifier = Modifier.height(24.dp))
 
-                // Instant, zero-animation PIN indicator dots
+                // Crisp Pure Liquid Glass PIN Dots (zero animation lag)
                 val dotSlots = if (allowVariableLength) {
                     maxOf(PinSecurityManager.MIN_PIN_LENGTH, pin.length)
                         .coerceAtMost(PinSecurityManager.MAX_PIN_LENGTH)
@@ -142,35 +189,41 @@ fun PinVaultGateLayout(
                     )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                LiquidGlassCard(
+                    shape = RoundedCornerShape(50),
+                    elevated = false,
                     modifier = Modifier.testTag("pin_dots_row")
                 ) {
-                    repeat(dotSlots) { index ->
-                        val filled = index < pin.length
-                        val isError = errorMessage != null || lockoutRemainingSec > 0
-                        val dotFill = when {
-                            isError -> MaterialTheme.colorScheme.error
-                            filled -> MaterialTheme.colorScheme.primary
-                            else -> Color.Transparent
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp)
+                    ) {
+                        repeat(dotSlots) { index ->
+                            val filled = index < pin.length
+                            val isError = errorMessage != null || lockoutRemainingSec > 0
+                            val dotFill = when {
+                                isError -> MaterialTheme.colorScheme.error
+                                filled -> MaterialTheme.colorScheme.primary
+                                else -> Color.Transparent
+                            }
+                            val dotBorder = when {
+                                isError -> MaterialTheme.colorScheme.error
+                                filled -> MaterialTheme.colorScheme.primary
+                                else -> glass.rimBright
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(13.dp)
+                                    .clip(CircleShape)
+                                    .background(dotFill)
+                                    .border(1.5.dp, dotBorder, CircleShape)
+                            )
                         }
-                        val dotBorder = when {
-                            isError -> MaterialTheme.colorScheme.error
-                            filled -> MaterialTheme.colorScheme.primary
-                            else -> glass.specularBorderTop
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(dotFill)
-                                .border(1.5.dp, dotBorder, CircleShape)
-                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Box(
                     modifier = Modifier.height(22.dp),
@@ -204,7 +257,7 @@ fun PinVaultGateLayout(
                 }
             }
 
-            // Frosted Liquid Glass Numeric Keypad
+            // Pure Liquid Glass Circular Orbs Keypad
             NumericPinKeypad(
                 enabled = lockoutRemainingSec <= 0,
                 showBiometric = showBiometricButton,
@@ -320,7 +373,7 @@ private fun NumericPinKeypad(
                     )
                 }
             } else {
-                Spacer(modifier = Modifier.size(72.dp))
+                Spacer(modifier = Modifier.size(74.dp))
             }
 
             KeypadDigitButton(
@@ -357,17 +410,21 @@ private fun KeypadDigitButton(
 
     Box(
         modifier = Modifier
-            .size(72.dp)
+            .size(74.dp)
             .clip(CircleShape)
             .background(
-                Brush.verticalGradient(
+                Brush.linearGradient(
                     colors = listOf(glass.glassElevatedTop, glass.glassElevatedBottom)
                 )
             )
             .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(glass.specularBorderTop, glass.specularBorderBottom)
+                width = 1.2.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        glass.rimBright,
+                        glass.rimSoft.copy(alpha = 0.35f),
+                        glass.rimBright.copy(alpha = if (glass.isDark) 0.25f else 0.65f)
+                    )
                 ),
                 shape = CircleShape
             )
@@ -384,7 +441,7 @@ private fun KeypadDigitButton(
             text = digit,
             fontFamily = SpaceGroteskFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = 26.sp,
+            fontSize = 27.sp,
             color = if (enabled) {
                 MaterialTheme.colorScheme.onSurface
             } else {
@@ -406,36 +463,36 @@ private fun KeypadActionButton(
     val interactionSource = remember { MutableInteractionSource() }
 
     val fillBrush = if (accent) {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             colors = listOf(
                 MaterialTheme.colorScheme.primaryContainer,
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
             )
         )
     } else {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             colors = listOf(glass.glassFillTop, glass.glassFillBottom)
         )
     }
     val rimBrush = if (accent) {
-        Brush.verticalGradient(
+        Brush.linearGradient(
             colors = listOf(
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
                 MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
             )
         )
     } else {
-        Brush.verticalGradient(
-            colors = listOf(glass.specularBorderTop, glass.specularBorderBottom)
+        Brush.linearGradient(
+            colors = listOf(glass.rimBright, glass.rimSoft)
         )
     }
 
     Box(
         modifier = Modifier
-            .size(72.dp)
+            .size(74.dp)
             .clip(CircleShape)
             .background(fillBrush)
-            .border(1.dp, rimBrush, CircleShape)
+            .border(1.2.dp, rimBrush, CircleShape)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
@@ -455,7 +512,7 @@ fun PinSetupScreen(
     onSetupComplete: (pin: String, enableBiometrics: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var step by remember { mutableIntStateOf(0) } // 0 = create, 1 = confirm
+    var step by remember { mutableIntStateOf(0) }
     var firstPin by remember { mutableStateOf("") }
     var currentInput by remember { mutableStateOf("") }
     var enableBiometrics by remember { mutableStateOf(biometricAvailable) }
@@ -473,6 +530,7 @@ fun PinSetupScreen(
         errorMessage = errorMessage,
         lockoutRemainingSec = 0L,
         showBiometricButton = false,
+        isOverlayMode = false,
         confirmButtonLabel = if (step == 0) {
             stringResource(R.string.setup_continue)
         } else {
@@ -481,13 +539,13 @@ fun PinSetupScreen(
         extraBottomContent = {
             if (step == 1 && biometricAvailable) {
                 LiquidGlassCard(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -507,13 +565,9 @@ fun PinSetupScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Switch(
+                        LiquidGlassSwitch(
                             checked = enableBiometrics,
                             onCheckedChange = { enableBiometrics = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                checkedTrackColor = MaterialTheme.colorScheme.primary
-                            ),
                             modifier = Modifier.testTag("setup_biometric_switch")
                         )
                     }

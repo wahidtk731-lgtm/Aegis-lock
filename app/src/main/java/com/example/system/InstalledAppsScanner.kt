@@ -21,6 +21,7 @@ class InstalledAppsScanner(private val context: Context) {
         "com.android.settings",
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
+        "com.samsung.android.packageinstaller",
         "com.android.vending",
         "com.android.documentsui",
         "com.google.android.documentsui",

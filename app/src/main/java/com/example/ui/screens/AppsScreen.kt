@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,24 +14,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -50,8 +45,10 @@ import com.example.system.InstalledAppsScanner
 import com.example.ui.AppFilter
 import com.example.ui.VaultUiState
 import com.example.ui.components.AppIconView
+import com.example.ui.components.LiquidGlassActionPill
 import com.example.ui.components.LiquidGlassCard
-import com.example.ui.components.LiquidGlassFilterPill
+import com.example.ui.components.LiquidGlassSegmentedBar
+import com.example.ui.components.LiquidGlassSwitch
 import com.example.ui.components.SystemAppBadge
 import com.example.ui.theme.LocalLiquidGlass
 
@@ -63,8 +60,7 @@ fun AppsScreen(
     onSelectFilter: (AppFilter) -> Unit,
     onToggleAppLock: (InstalledAppInfo, Boolean) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenUsageAccess: () -> Unit,
-    onOpenOverlaySettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
@@ -90,6 +86,20 @@ fun AppsScreen(
         }
     }
 
+    val filterSegments = remember(
+        uiState.installedApps.size,
+        uiState.systemAppCount,
+        uiState.userAppCount,
+        uiState.totalLockedCount
+    ) {
+        listOf(
+            AppFilter.ALL to "All",
+            AppFilter.SYSTEM to "System",
+            AppFilter.USER to "User",
+            AppFilter.LOCKED to "Locked (${uiState.totalLockedCount})"
+        )
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -99,19 +109,19 @@ fun AppsScreen(
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
         ) {
-            // Clean Liquid Glass Header with Settings button
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Floating Pure Liquid Glass Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.headlineMedium,
@@ -119,22 +129,22 @@ fun AppsScreen(
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (uiState.isProtectionActive) glass.statusActive
+                                        if (uiState.isGuardActive) glass.statusActive
                                         else glass.statusWarning
                                     )
                             )
                             Text(
-                                text = if (uiState.isProtectionActive) {
-                                    "${uiState.totalLockedCount} locked · Protection On"
+                                text = if (uiState.isGuardActive) {
+                                    "${uiState.totalLockedCount} protected · ${uiState.lockedSystemCount} system"
                                 } else {
-                                    "${uiState.totalLockedCount} locked · Setup Needed"
+                                    "Guard off · Tap below to enable"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -164,65 +174,52 @@ fun AppsScreen(
                     }
                 }
 
-                // Compact 1-tap permission banner (only shown if missing Usage Access or Overlay)
-                if (!uiState.permissions.allCoreGranted) {
+                // Single 1-tap Accessibility Guard prompt (disappears automatically once enabled)
+                if (!uiState.isGuardActive) {
                     LiquidGlassCard(
-                        shape = RoundedCornerShape(18.dp),
-                        accentBorder = glass.statusWarning,
+                        shape = RoundedCornerShape(24.dp),
+                        elevated = true,
+                        accentBorder = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Icon(
+                                imageVector = Icons.Rounded.Shield,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WarningAmber,
-                                    contentDescription = null,
-                                    tint = glass.statusWarning,
-                                    modifier = Modifier.size(18.dp)
-                                )
                                 Text(
-                                    text = stringResource(R.string.perm_banner_title),
+                                    text = stringResource(R.string.guard_setup_title),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+                                Text(
+                                    text = stringResource(R.string.guard_setup_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (!uiState.permissions.hasUsageStats) {
-                                    LiquidGlassFilterPill(
-                                        label = stringResource(R.string.perm_usage_short),
-                                        selected = true,
-                                        onClick = onOpenUsageAccess,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("perm_usage_button")
-                                    )
-                                }
-                                if (!uiState.permissions.hasOverlay) {
-                                    LiquidGlassFilterPill(
-                                        label = stringResource(R.string.perm_overlay_short),
-                                        selected = true,
-                                        onClick = onOpenOverlaySettings,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("perm_overlay_button")
-                                    )
-                                }
-                            }
+                            LiquidGlassActionPill(
+                                label = stringResource(R.string.guard_setup_action),
+                                onClick = onOpenAccessibilitySettings,
+                                modifier = Modifier.testTag("enable_guard_button")
+                            )
                         }
                     }
                 }
 
-                // Liquid Glass Search Bar
+                // Floating Glass Search Capsule
                 LiquidGlassCard(
                     shape = RoundedCornerShape(50),
                     elevated = true,
@@ -283,44 +280,13 @@ fun AppsScreen(
                     }
                 }
 
-                // Simple Filter Pills: All | System | User | Locked
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    item {
-                        LiquidGlassFilterPill(
-                            label = "${stringResource(R.string.filter_all)} (${uiState.installedApps.size})",
-                            selected = uiState.selectedFilter == AppFilter.ALL,
-                            onClick = { onSelectFilter(AppFilter.ALL) },
-                            modifier = Modifier.testTag("filter_all")
-                        )
-                    }
-                    item {
-                        LiquidGlassFilterPill(
-                            label = "${stringResource(R.string.filter_system)} (${uiState.systemAppCount})",
-                            selected = uiState.selectedFilter == AppFilter.SYSTEM,
-                            onClick = { onSelectFilter(AppFilter.SYSTEM) },
-                            modifier = Modifier.testTag("filter_system")
-                        )
-                    }
-                    item {
-                        LiquidGlassFilterPill(
-                            label = "${stringResource(R.string.filter_user)} (${uiState.userAppCount})",
-                            selected = uiState.selectedFilter == AppFilter.USER,
-                            onClick = { onSelectFilter(AppFilter.USER) },
-                            modifier = Modifier.testTag("filter_user")
-                        )
-                    }
-                    item {
-                        LiquidGlassFilterPill(
-                            label = "${stringResource(R.string.filter_locked)} (${uiState.totalLockedCount})",
-                            selected = uiState.selectedFilter == AppFilter.LOCKED,
-                            onClick = { onSelectFilter(AppFilter.LOCKED) },
-                            modifier = Modifier.testTag("filter_locked")
-                        )
-                    }
-                }
+                // iOS 27 Segmented Liquid Glass Filter Rail
+                LiquidGlassSegmentedBar(
+                    items = filterSegments,
+                    selectedItem = uiState.selectedFilter,
+                    onSelect = onSelectFilter,
+                    modifier = Modifier.testTag("apps_segmented_filter")
+                )
             }
 
             if (uiState.isScanningApps && uiState.installedApps.isEmpty()) {
@@ -392,7 +358,8 @@ private fun GlassAppRow(
     onToggle: (Boolean) -> Unit
 ) {
     LiquidGlassCard(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
+        elevated = isLocked,
         accentBorder = if (isLocked) MaterialTheme.colorScheme.primary else null,
         modifier = Modifier
             .fillMaxWidth()
@@ -402,7 +369,7 @@ private fun GlassAppRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -410,7 +377,7 @@ private fun GlassAppRow(
                 packageName = appInfo.packageName,
                 label = appInfo.label,
                 scanner = scanner,
-                size = 44.dp
+                size = 46.dp
             )
 
             Column(
@@ -442,22 +409,9 @@ private fun GlassAppRow(
                 )
             }
 
-            Switch(
+            LiquidGlassSwitch(
                 checked = isLocked,
                 onCheckedChange = onToggle,
-                thumbContent = {
-                    Icon(
-                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                        contentDescription = if (isLocked) "Locked" else "Unlocked",
-                        modifier = Modifier.size(14.dp)
-                    )
-                },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                    checkedTrackColor = MaterialTheme.colorScheme.primary,
-                    checkedIconColor = MaterialTheme.colorScheme.primary,
-                    uncheckedIconColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
                 modifier = Modifier.testTag("app_lock_switch_${appInfo.packageName}")
             )
         }

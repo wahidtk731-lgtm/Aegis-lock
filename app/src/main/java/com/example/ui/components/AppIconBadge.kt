@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
@@ -31,7 +32,7 @@ fun AppIconView(
     packageName: String,
     label: String,
     scanner: InstalledAppsScanner,
-    size: Dp = 44.dp,
+    size: Dp = 46.dp,
     modifier: Modifier = Modifier
 ) {
     var iconBitmap by remember(packageName) { mutableStateOf<ImageBitmap?>(null) }
@@ -41,13 +42,21 @@ fun AppIconView(
     }
 
     val glass = LocalLiquidGlass.current
-    val shape = RoundedCornerShape(13.dp)
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(glass.glassElevatedBottom)
-            .border(1.dp, glass.specularBorderTop, shape),
+            .background(
+                Brush.linearGradient(
+                    listOf(glass.glassElevatedTop, glass.glassElevatedBottom)
+                )
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(listOf(glass.rimBright, glass.rimSoft)),
+                shape = shape
+            ),
         contentAlignment = Alignment.Center
     ) {
         val bmp = iconBitmap
@@ -57,7 +66,7 @@ fun AppIconView(
                 contentDescription = "$label icon",
                 modifier = Modifier
                     .size(size - 6.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(11.dp))
             )
         } else {
             Text(

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Shield
@@ -26,8 +28,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +38,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -47,17 +49,21 @@ import com.example.R
 import com.example.ui.PinChangeResult
 import com.example.ui.VaultUiState
 import com.example.ui.components.LiquidGlassCard
+import com.example.ui.components.LiquidGlassSwitch
+import com.example.ui.theme.LocalLiquidGlass
 import kotlinx.coroutines.launch
 
 @Composable
 fun SettingsScreen(
     uiState: VaultUiState,
     onBack: () -> Unit,
-    onToggleProtection: (Boolean) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onToggleUninstallProtection: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
     onChangePin: suspend (currentPin: String, newPin: String) -> PinChangeResult,
     modifier: Modifier = Modifier
 ) {
+    val glass = LocalLiquidGlass.current
     var showChangePinDialog by remember { mutableStateOf(false) }
 
     Box(
@@ -69,9 +75,9 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
                 .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Top Bar with Back Arrow
+            // Top Bar
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -104,134 +110,112 @@ fun SettingsScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // 1. Master App Lock Toggle
+            // Grouped Pure Liquid Glass Settings Panel
             LiquidGlassCard(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(26.dp),
+                elevated = true,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Shield,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // 1. App Lock Guard (Zero-Notification Accessibility)
+                    GlassSettingRow(
+                        icon = Icons.Rounded.Shield,
+                        title = stringResource(R.string.settings_guard_title),
+                        subtitle = if (uiState.isGuardActive) {
+                            stringResource(R.string.settings_guard_on)
+                        } else {
+                            stringResource(R.string.settings_guard_off)
+                        },
+                        onClick = onOpenAccessibilitySettings,
+                        testTag = "settings_guard_row",
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (uiState.isGuardActive) glass.statusActive
+                                            else glass.statusWarning
+                                        )
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_protection_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_protection_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = uiState.isProtectionActive,
-                        onCheckedChange = onToggleProtection,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier.testTag("settings_protection_switch")
-                    )
-                }
-            }
 
-            // 2. Biometric Unlock Toggle
-            LiquidGlassCard(
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fingerprint,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_biometric_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (uiState.biometricAvailable) {
-                                stringResource(R.string.settings_biometric_desc)
-                            } else {
-                                stringResource(R.string.settings_biometric_unavailable)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = uiState.settings.biometricEnabled && uiState.biometricAvailable,
-                        enabled = uiState.biometricAvailable,
-                        onCheckedChange = onToggleBiometric,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            checkedTrackColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier.testTag("settings_biometric_switch")
-                    )
-                }
-            }
+                    GlassHairlineDivider()
 
-            // 3. Change PIN
-            LiquidGlassCard(
-                shape = RoundedCornerShape(22.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { showChangePinDialog = true }
-                    .testTag("settings_change_pin_row")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Password,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
+                    // 2. Uninstall Protection (Device Admin Guard)
+                    GlassSettingRow(
+                        icon = Icons.Rounded.AdminPanelSettings,
+                        title = stringResource(R.string.settings_uninstall_title),
+                        subtitle = if (uiState.isUninstallProtected) {
+                            stringResource(R.string.settings_uninstall_on)
+                        } else {
+                            stringResource(R.string.settings_uninstall_off)
+                        },
+                        onClick = { onToggleUninstallProtection(!uiState.isUninstallProtected) },
+                        testTag = "settings_uninstall_row",
+                        trailing = {
+                            LiquidGlassSwitch(
+                                checked = uiState.isUninstallProtected,
+                                onCheckedChange = onToggleUninstallProtection,
+                                modifier = Modifier.testTag("settings_uninstall_switch")
+                            )
+                        }
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.settings_change_pin),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = stringResource(R.string.settings_change_pin_desc),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+
+                    GlassHairlineDivider()
+
+                    // 3. Biometric Unlock
+                    GlassSettingRow(
+                        icon = Icons.Rounded.Fingerprint,
+                        title = stringResource(R.string.settings_biometric_title),
+                        subtitle = if (uiState.biometricAvailable) {
+                            stringResource(R.string.settings_biometric_desc)
+                        } else {
+                            stringResource(R.string.settings_biometric_unavailable)
+                        },
+                        onClick = {
+                            if (uiState.biometricAvailable) {
+                                onToggleBiometric(!uiState.settings.biometricEnabled)
+                            }
+                        },
+                        testTag = "settings_biometric_row",
+                        trailing = {
+                            LiquidGlassSwitch(
+                                checked = uiState.settings.biometricEnabled && uiState.biometricAvailable,
+                                enabled = uiState.biometricAvailable,
+                                onCheckedChange = onToggleBiometric,
+                                modifier = Modifier.testTag("settings_biometric_switch")
+                            )
+                        }
+                    )
+
+                    GlassHairlineDivider()
+
+                    // 4. Change PIN
+                    GlassSettingRow(
+                        icon = Icons.Rounded.Password,
+                        title = stringResource(R.string.settings_change_pin),
+                        subtitle = stringResource(R.string.settings_change_pin_desc),
+                        onClick = { showChangePinDialog = true },
+                        testTag = "settings_change_pin_row",
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     )
                 }
             }
@@ -244,6 +228,69 @@ fun SettingsScreen(
             onSubmit = onChangePin
         )
     }
+}
+
+@Composable
+private fun GlassSettingRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    testTag: String,
+    trailing: @Composable () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 16.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(21.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun GlassHairlineDivider() {
+    val glass = LocalLiquidGlass.current
+    Spacer(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .height(1.dp)
+            .background(glass.rimSoft.copy(alpha = if (glass.isDark) 0.55f else 0.45f))
+    )
 }
 
 @Composable

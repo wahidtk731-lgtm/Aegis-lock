@@ -2,8 +2,10 @@ package com.example
 
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
@@ -203,6 +205,7 @@ private fun VaultSelfUnlockGate(
         errorMessage = errorMsg,
         lockoutRemainingSec = cooldownSec,
         showBiometricButton = biometricReady,
+        isOverlayMode = false,
         onDigitPress = { digit ->
             if (isVerifying) return@PinVaultGateLayout
             errorMsg = null
@@ -238,6 +241,12 @@ private fun AegisSingleScreenShell(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val deviceAdminLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.refreshPermissions()
+    }
+
     LaunchedEffect(uiState.snackbarMessage) {
         uiState.snackbarMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
@@ -249,12 +258,8 @@ private fun AegisSingleScreenShell(
         showSettings = false
     }
 
-    fun openUsageAccessSettings() {
-        runCatching { context.startActivity(PermissionHelper.createUsageAccessIntent(context)) }
-    }
-
-    fun openOverlaySettings() {
-        runCatching { context.startActivity(PermissionHelper.createOverlayIntent(context)) }
+    fun openAccessibilitySettings() {
+        runCatching { context.startActivity(PermissionHelper.createAccessibilitySettingsIntent()) }
     }
 
     LiquidGlassBackdrop {
@@ -267,10 +272,16 @@ private fun AegisSingleScreenShell(
                 SettingsScreen(
                     uiState = uiState,
                     onBack = { showSettings = false },
-                    onToggleProtection = { enabled ->
-                        val ok = viewModel.setProtectionEnabled(enabled)
-                        if (enabled && !ok) {
-                            openUsageAccessSettings()
+                    onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                    onToggleUninstallProtection = { enable ->
+                        if (enable) {
+                            runCatching {
+                                deviceAdminLauncher.launch(
+                                    PermissionHelper.createEnableDeviceAdminIntent(context)
+                                )
+                            }
+                        } else {
+                            viewModel.disableUninstallProtection()
                         }
                     },
                     onToggleBiometric = { viewModel.setBiometricEnabled(it) },
@@ -285,8 +296,7 @@ private fun AegisSingleScreenShell(
                     onSelectFilter = { viewModel.selectFilter(it) },
                     onToggleAppLock = { app, locked -> viewModel.toggleAppLock(app, locked) },
                     onOpenSettings = { showSettings = true },
-                    onOpenUsageAccess = { openUsageAccessSettings() },
-                    onOpenOverlaySettings = { openOverlaySettings() },
+                    onOpenAccessibilitySettings = { openAccessibilitySettings() },
                     modifier = Modifier.padding(innerPadding)
                 )
             }

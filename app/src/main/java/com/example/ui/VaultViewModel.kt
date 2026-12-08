@@ -9,7 +9,7 @@ import com.example.data.model.PermissionSnapshot
 import com.example.data.model.SecuritySettings
 import com.example.security.BiometricAuthHelper
 import com.example.security.PinVerifyResult
-import com.example.service.AppLockMonitorService
+import com.example.service.AppLockAccessibilityService
 import com.example.system.PermissionHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -44,14 +44,20 @@ data class VaultUiState(
     val totalLockedCount: Int
         get() = effectiveLockedPackages.size
 
+    val lockedSystemCount: Int
+        get() = installedApps.count { it.isSystemApp && it.packageName in effectiveLockedPackages }
+
     val systemAppCount: Int
         get() = installedApps.count { it.isSystemApp }
 
     val userAppCount: Int
         get() = installedApps.size - systemAppCount
 
-    val isProtectionActive: Boolean
-        get() = settings.protectionEnabled && permissions.hasUsageStats
+    val isGuardActive: Boolean
+        get() = permissions.isAccessibilityEnabled
+
+    val isUninstallProtected: Boolean
+        get() = permissions.isDeviceAdminActive
 }
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -78,9 +84,16 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         appLockRepo.effectiveLockedPackages,
         _installedApps,
         _permissions,
-        _biometricAvailable
-    ) { settings, lockedPackages, installed, perms, bioAvail ->
-        CoreData(settings, lockedPackages, installed, perms, bioAvail)
+        AppLockAccessibilityService.isConnected
+    ) { settings, lockedPackages, installed, perms, serviceConnected ->
+        CoreData(
+            settings = settings,
+            lockedPackages = lockedPackages,
+            installedApps = installed,
+            permissions = perms.copy(
+                isAccessibilityEnabled = serviceConnected || perms.isAccessibilityEnabled
+            )
+        )
     }
 
     private val uiMetaFlow = combine(
@@ -96,8 +109,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<VaultUiState> = combine(
         coreFlow,
         uiMetaFlow,
+        _biometricAvailable,
         _snackbarMessage
-    ) { core, meta, snackbar ->
+    ) { core, meta, bioAvail, snackbar ->
         VaultUiState(
             isInitialized = meta.isInitialized,
             settings = core.settings,
@@ -106,7 +120,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             isScanningApps = meta.isScanningApps,
             effectiveLockedPackages = core.lockedPackages,
             permissions = core.permissions,
-            biometricAvailable = core.biometricAvailable,
+            biometricAvailable = bioAvail,
             searchQuery = meta.searchQuery,
             selectedFilter = meta.selectedFilter,
             snackbarMessage = snackbar
@@ -119,30 +133,22 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val initialSettings = securityPrefs.settings.first()
+            securityPrefs.settings.first()
             _isInitialized.value = true
-            if (initialSettings.protectionEnabled &&
-                initialSettings.hasPin &&
-                PermissionHelper.hasUsageStatsPermission(app)
-            ) {
-                AppLockMonitorService.start(app)
-            }
         }
         refreshInstalledApps()
     }
 
     fun refreshPermissions() {
+        val prevAdmin = _permissions.value.isDeviceAdminActive
         val snapshot = PermissionHelper.snapshot(app)
         _permissions.value = snapshot
         _biometricAvailable.value = BiometricAuthHelper.canAuthenticate(app)
 
-        viewModelScope.launch {
-            val settings = securityPrefs.settings.first()
-            if (settings.protectionEnabled && settings.hasPin && snapshot.hasUsageStats) {
-                if (!AppLockMonitorService.isRunning.value) {
-                    AppLockMonitorService.start(app)
-                }
-            }
+        // When user newly activates Device Admin Uninstall Protection, automatically guard
+        // Settings and Package Installer so nobody can disable or uninstall Aegis Lock.
+        if (!prevAdmin && snapshot.isDeviceAdminActive) {
+            autoGuardUninstallPaths()
         }
     }
 
@@ -158,12 +164,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         if (!pinManager.isValidPinFormat(pin)) return false
         pinManager.saveNewPin(pin)
         securityPrefs.setBiometricEnabled(enableBiometrics && _biometricAvailable.value)
-        val perms = PermissionHelper.snapshot(app)
-        _permissions.value = perms
-        if (perms.hasUsageStats) {
-            securityPrefs.setProtectionEnabled(true)
-            AppLockMonitorService.start(app)
-        }
+        _permissions.value = PermissionHelper.snapshot(app)
         _isVaultUnlocked.value = true
         return true
     }
@@ -199,23 +200,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setProtectionEnabled(enabled: Boolean): Boolean {
-        val perms = PermissionHelper.snapshot(app)
-        _permissions.value = perms
-        if (enabled && !perms.hasUsageStats) {
-            _snackbarMessage.value = "Allow Usage Access to turn on App Lock."
-            viewModelScope.launch { securityPrefs.setProtectionEnabled(false) }
-            return false
-        }
-        viewModelScope.launch {
-            securityPrefs.setProtectionEnabled(enabled)
-            if (enabled) {
-                AppLockMonitorService.start(app)
-            } else {
-                AppLockMonitorService.stop(app)
-            }
-        }
-        return true
+    fun disableUninstallProtection() {
+        PermissionHelper.disableDeviceAdmin(app)
+        _permissions.value = PermissionHelper.snapshot(app)
+        _snackbarMessage.value = "Uninstall protection turned off"
     }
 
     fun toggleAppLock(appInfo: InstalledAppInfo, locked: Boolean) {
@@ -223,12 +211,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             appLockRepo.toggleAppLock(appInfo.packageName, appInfo.isSystemApp, locked)
             if (locked) {
                 relockEngine.lockAllNow()
-                // Auto-enable protection when user locks an app and Usage Access is already granted
-                val current = securityPrefs.settings.first()
-                if (!current.protectionEnabled && PermissionHelper.hasUsageStatsPermission(app)) {
-                    securityPrefs.setProtectionEnabled(true)
-                    AppLockMonitorService.start(app)
-                }
             }
         }
     }
@@ -255,12 +237,28 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _snackbarMessage.value = null
     }
 
+    private fun autoGuardUninstallPaths() {
+        viewModelScope.launch {
+            val guardKeywords = listOf("com.android.settings", "packageinstaller")
+            val candidates = _installedApps.value.filter { appInfo ->
+                guardKeywords.any { key -> appInfo.packageName.contains(key, ignoreCase = true) }
+            }
+            candidates.forEach { appInfo ->
+                appLockRepo.toggleAppLock(appInfo.packageName, appInfo.isSystemApp, true)
+            }
+            if (candidates.isNotEmpty()) {
+                _snackbarMessage.value = "Uninstall Protection active — Settings & Installer locked"
+            } else {
+                _snackbarMessage.value = "Uninstall Protection active"
+            }
+        }
+    }
+
     private data class CoreData(
         val settings: SecuritySettings,
         val lockedPackages: Set<String>,
         val installedApps: List<InstalledAppInfo>,
-        val permissions: PermissionSnapshot,
-        val biometricAvailable: Boolean
+        val permissions: PermissionSnapshot
     )
 
     private data class UiMeta(

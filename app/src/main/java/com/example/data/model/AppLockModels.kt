@@ -23,7 +23,7 @@ data class SecuritySettings(
     val hasPin: Boolean = false,
     val pinLength: Int = 4,
     val biometricEnabled: Boolean = false,
-    val protectionEnabled: Boolean = false,
+    val protectionEnabled: Boolean = true,
     val relockMode: RelockMode = RelockMode.IMMEDIATE,
     val relockTimerMinutes: Int = 5,
     val failedAttempts: Int = 0,
@@ -31,10 +31,6 @@ data class SecuritySettings(
 )
 
 data class PermissionSnapshot(
-    val hasUsageStats: Boolean = false,
-    val hasOverlay: Boolean = false,
-    val hasNotifications: Boolean = true
-) {
-    val allCoreGranted: Boolean
-        get() = hasUsageStats && hasOverlay
-}
+    val isAccessibilityEnabled: Boolean = false,
+    val isDeviceAdminActive: Boolean = false
+)
