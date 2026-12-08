@@ -34,6 +34,8 @@ class SecurityPreferencesRepository(private val context: Context) {
         val PIN_LENGTH = intPreferencesKey("pin_length")
         val PIN_ITERATIONS = intPreferencesKey("pin_iterations")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
+        val CAMERA_FACE_ENABLED = booleanPreferencesKey("camera_face_enabled")
+        val CAMERA_FACE_TEMPLATE = stringPreferencesKey("camera_face_template")
         val PROTECTION_ENABLED = booleanPreferencesKey("protection_enabled")
         val FAILED_ATTEMPTS = intPreferencesKey("failed_attempts")
         val LOCKOUT_UNTIL_MS = longPreferencesKey("lockout_until_ms")
@@ -41,6 +43,9 @@ class SecurityPreferencesRepository(private val context: Context) {
 
     @Volatile
     private var cachedCredential: StoredPinCredential? = null
+
+    @Volatile
+    private var cachedFaceTemplate: String? = null
 
     val settings: Flow<SecuritySettings> = context.aegisSecurityDataStore.data.map { prefs ->
         val hash = prefs[Keys.PIN_HASH]
@@ -52,10 +57,16 @@ class SecurityPreferencesRepository(private val context: Context) {
         } else {
             cachedCredential = null
         }
+
+        val faceTemplate = prefs[Keys.CAMERA_FACE_TEMPLATE]
+        cachedFaceTemplate = faceTemplate?.takeIf { it.isNotBlank() }
+
         SecuritySettings(
             hasPin = !hash.isNullOrBlank() && !salt.isNullOrBlank(),
             pinLength = len,
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
+            cameraFaceEnabled = prefs[Keys.CAMERA_FACE_ENABLED] ?: false,
+            hasCameraFaceEnrolled = !faceTemplate.isNullOrBlank(),
             protectionEnabled = prefs[Keys.PROTECTION_ENABLED] ?: false,
             relockMode = RelockMode.IMMEDIATE,
             relockTimerMinutes = 5,
@@ -100,6 +111,35 @@ class SecurityPreferencesRepository(private val context: Context) {
     suspend fun setBiometricEnabled(enabled: Boolean) {
         context.aegisSecurityDataStore.edit { prefs ->
             prefs[Keys.BIOMETRIC_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setCameraFaceEnabled(enabled: Boolean) {
+        context.aegisSecurityDataStore.edit { prefs ->
+            prefs[Keys.CAMERA_FACE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveFaceTemplate(encodedTemplate: String) {
+        cachedFaceTemplate = encodedTemplate
+        context.aegisSecurityDataStore.edit { prefs ->
+            prefs[Keys.CAMERA_FACE_TEMPLATE] = encodedTemplate
+            prefs[Keys.CAMERA_FACE_ENABLED] = true
+        }
+    }
+
+    suspend fun getFaceTemplate(): String? {
+        cachedFaceTemplate?.let { return it }
+        val stored = context.aegisSecurityDataStore.data.first()[Keys.CAMERA_FACE_TEMPLATE]
+        cachedFaceTemplate = stored?.takeIf { it.isNotBlank() }
+        return cachedFaceTemplate
+    }
+
+    suspend fun clearFaceTemplate() {
+        cachedFaceTemplate = null
+        context.aegisSecurityDataStore.edit { prefs ->
+            prefs.remove(Keys.CAMERA_FACE_TEMPLATE)
+            prefs[Keys.CAMERA_FACE_ENABLED] = false
         }
     }
 

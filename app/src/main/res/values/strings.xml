@@ -1,8 +1,9 @@
 <resources>
     <string name="app_name">Aegis Lock</string>
+    <string name="qs_tile_label">Aegis Lock</string>
 
     <!-- Accessibility & Device Admin System Descriptions -->
-    <string name="accessibility_service_description">Detects when a locked user or system app opens so Aegis Lock can show your frosted PIN lock directly over it without background polling or notifications. Screen content is never read.</string>
+    <string name="accessibility_service_description">Detects when a locked user or system app opens so Aegis Lock can cover it with a solid black lock screen and protect Recents previews without notifications. Screen content is never read.</string>
     <string name="device_admin_description">Prevents Aegis Lock from being uninstalled without your PIN.</string>
     <string name="device_admin_explanation">Enables Uninstall Protection so Aegis Lock cannot be removed without unlocking Settings with your PIN.</string>
 
@@ -16,14 +17,20 @@
     <string name="setup_continue">Continue</string>
     <string name="setup_done">Done</string>
     <string name="unlock_vault_title">Aegis Lock</string>
-    <string name="unlock_app_subtitle">Enter PIN or use biometrics</string>
+    <string name="unlock_app_subtitle">Enter PIN, Fingerprint, or Face</string>
     <string name="unlock_cooldown_active">Too many tries. Wait %1$ds</string>
     <string name="biometric_prompt_title">Aegis Lock</string>
-    <string name="biometric_prompt_subtitle">Verify your identity to unlock</string>
+    <string name="biometric_prompt_subtitle">Use fingerprint or face to unlock</string>
     <string name="biometric_use_pin">Use PIN</string>
-    <string name="action_biometric">Use Biometrics</string>
+    <string name="action_biometric">Use Fingerprint or Face</string>
+    <string name="action_face_unlock">Camera Face Unlock</string>
     <string name="action_backspace">Backspace</string>
     <string name="action_confirm">Confirm</string>
+
+    <!-- Recents Privacy Cover -->
+    <string name="recents_cover_title">Locked Apps Hidden</string>
+    <string name="recents_cover_subtitle">Preview concealed for privacy</string>
+    <string name="recents_cover_go_home">Go Home</string>
 
     <!-- Apps Screen -->
     <string name="apps_search_hint">Search user &amp; system apps</string>
@@ -35,20 +42,41 @@
     <string name="apps_empty_title">No apps found</string>
     <string name="apps_empty_desc">Try another search or filter.</string>
     <string name="guard_setup_title">Turn on App Lock Guard</string>
-    <string name="guard_setup_desc">Enable Aegis Lock in Accessibility to lock apps directly on screen with zero notification.</string>
+    <string name="guard_setup_desc">Enable Aegis Lock in Accessibility to lock apps with a solid black shield and zero notification.</string>
     <string name="guard_setup_action">Enable Now</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">Settings</string>
     <string name="settings_guard_title">App Lock Guard</string>
-    <string name="settings_guard_on">Active · Zero notification</string>
+    <string name="settings_guard_on">Active · Zero notification &amp; Recents shield</string>
     <string name="settings_guard_off">Off · Tap to enable in Accessibility</string>
     <string name="settings_uninstall_title">Uninstall Protection</string>
     <string name="settings_uninstall_on">Protected · Blocks uninstall &amp; guards Settings</string>
     <string name="settings_uninstall_off">Prevent uninstalling Aegis Lock without your PIN</string>
-    <string name="settings_biometric_title">Biometric Unlock</string>
-    <string name="settings_biometric_desc">Use fingerprint or face unlock over locked apps</string>
-    <string name="settings_biometric_unavailable">No biometrics set up on this device</string>
+    <string name="settings_hide_icon_title">Hide App Icon</string>
+    <string name="settings_hide_icon_on">Hidden from app drawer · Reopen via Quick Settings or Accessibility</string>
+    <string name="settings_hide_icon_off">Remove icon from home screen &amp; app drawer like a system app</string>
+    <string name="settings_hide_icon_dialog_title">Hide Aegis Lock Icon?</string>
+    <string name="settings_hide_icon_dialog_body">Aegis Lock will be removed from your app drawer.\n\nTo open Aegis Lock anytime:\n• Pull down Quick Settings and tap the Aegis Lock tile\n• Or go to Phone Settings → Accessibility → Installed apps → Aegis Lock → Settings</string>
+    <string name="settings_hide_icon_confirm">Hide Icon</string>
+    <string name="settings_biometric_title">Fingerprint &amp; System Face</string>
+    <string name="settings_biometric_desc">Use device fingerprint or system face unlock</string>
+    <string name="settings_biometric_enroll_prompt">Hardware ready · Tap to add fingerprint or face in Phone Settings</string>
+    <string name="settings_biometric_unavailable">Biometric hardware unavailable on this device</string>
+    <string name="settings_camera_face_title">Camera Face Unlock</string>
+    <string name="settings_camera_face_ready">Enrolled · Uses front camera when system face is unavailable</string>
+    <string name="settings_camera_face_off">Enrolled · Off</string>
+    <string name="settings_camera_face_setup">Set up on-device front-camera face unlock</string>
+    <string name="settings_camera_face_re_enroll">Re-enroll</string>
+    <string name="settings_camera_face_remove">Remove Face</string>
     <string name="settings_change_pin">Change PIN</string>
     <string name="settings_change_pin_desc">Update your 4 to 6 digit lock PIN</string>
+
+    <!-- Camera Face Unlock UI -->
+    <string name="face_enroll_title">Set Up Face Unlock</string>
+    <string name="face_enroll_subtitle">Look directly into the ring in good lighting. No photos are ever saved.</string>
+    <string name="face_verify_title">Scanning Face</string>
+    <string name="face_verify_subtitle">Hold steady to unlock</string>
+    <string name="face_use_pin">Use PIN</string>
+    <string name="face_camera_permission_needed">Camera permission is needed for front-camera Face Unlock.</string>
 </resources>

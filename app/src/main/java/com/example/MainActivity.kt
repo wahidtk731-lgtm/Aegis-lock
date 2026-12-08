@@ -1,6 +1,9 @@
 package com.example
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -32,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -46,6 +50,7 @@ import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.PinSetupScreen
 import com.example.ui.components.PinVaultGateLayout
 import com.example.ui.components.rememberCooldownRemainingSeconds
+import com.example.ui.lock.FaceUnlockBridgeActivity
 import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AegisLockTheme
@@ -57,6 +62,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Conceal Aegis Lock's own preview in Recents and prevent screenshots
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
 
         setContent {
@@ -141,6 +148,7 @@ private fun VaultSelfUnlockGate(
     onVerifyPin: suspend (String) -> PinVerifyResult,
     onBiometricSuccess: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pinInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -148,11 +156,16 @@ private fun VaultSelfUnlockGate(
     var autoPrompted by remember { mutableStateOf(false) }
 
     val biometricReady = uiState.settings.biometricEnabled && uiState.biometricAvailable
+    val cameraFaceReady = uiState.settings.cameraFaceEnabled &&
+        uiState.settings.hasCameraFaceEnrolled &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+        PackageManager.PERMISSION_GRANTED
     val cooldownSec = rememberCooldownRemainingSeconds(uiState.settings.lockoutUntilEpochMs)
 
     val promptTitle = stringResource(R.string.biometric_prompt_title)
     val promptSub = stringResource(R.string.biometric_prompt_subtitle)
     val usePinText = stringResource(R.string.biometric_use_pin)
+    val vaultTitle = stringResource(R.string.unlock_vault_title)
 
     fun launchBiometric() {
         if (!biometricReady || cooldownSec > 0L) return
@@ -167,10 +180,28 @@ private fun VaultSelfUnlockGate(
         )
     }
 
-    LaunchedEffect(biometricReady, cooldownSec) {
-        if (biometricReady && cooldownSec <= 0L && !autoPrompted) {
-            autoPrompted = true
-            launchBiometric()
+    fun launchCameraFace() {
+        if (!cameraFaceReady || cooldownSec > 0L) return
+        FaceUnlockBridgeActivity.launchVerify(
+            context = context,
+            appLabel = vaultTitle,
+            onSuccess = { activity.runOnUiThread { onBiometricSuccess() } },
+            onDismissed = {}
+        )
+    }
+
+    LaunchedEffect(biometricReady, cameraFaceReady, cooldownSec) {
+        if (cooldownSec <= 0L && !autoPrompted) {
+            when {
+                biometricReady -> {
+                    autoPrompted = true
+                    launchBiometric()
+                }
+                cameraFaceReady -> {
+                    autoPrompted = true
+                    launchCameraFace()
+                }
+            }
         }
     }
 
@@ -197,7 +228,7 @@ private fun VaultSelfUnlockGate(
     }
 
     PinVaultGateLayout(
-        title = stringResource(R.string.unlock_vault_title),
+        title = vaultTitle,
         subtitle = stringResource(R.string.unlock_app_subtitle),
         pin = pinInput,
         expectedLength = uiState.settings.pinLength,
@@ -205,6 +236,7 @@ private fun VaultSelfUnlockGate(
         errorMessage = errorMsg,
         lockoutRemainingSec = cooldownSec,
         showBiometricButton = biometricReady,
+        showFaceUnlockButton = cameraFaceReady,
         isOverlayMode = false,
         onDigitPress = { digit ->
             if (isVerifying) return@PinVaultGateLayout
@@ -228,6 +260,7 @@ private fun VaultSelfUnlockGate(
             if (pinInput.length >= 4) submitCandidate(pinInput)
         },
         onBiometricClick = { launchBiometric() },
+        onFaceUnlockClick = { launchCameraFace() },
         modifier = Modifier.safeDrawingPadding()
     )
 }
@@ -240,11 +273,30 @@ private fun AegisSingleScreenShell(
     val context = LocalContext.current
     var showSettings by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val cameraPermissionDeniedMsg = stringResource(R.string.face_camera_permission_needed)
 
     val deviceAdminLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         viewModel.refreshPermissions()
+    }
+
+    fun startFaceEnrollment() {
+        FaceUnlockBridgeActivity.launchEnroll(
+            context = context,
+            onEnrolled = { viewModel.notifyCameraFaceEnrolled() },
+            onCancelled = {}
+        )
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startFaceEnrollment()
+        } else {
+            viewModel.showMessage(cameraPermissionDeniedMsg)
+        }
     }
 
     LaunchedEffect(uiState.snackbarMessage) {
@@ -284,7 +336,36 @@ private fun AegisSingleScreenShell(
                             viewModel.disableUninstallProtection()
                         }
                     },
+                    onToggleHideIcon = { hide -> viewModel.setLauncherIconHidden(hide) },
                     onToggleBiometric = { viewModel.setBiometricEnabled(it) },
+                    onOpenSystemBiometricSettings = {
+                        runCatching {
+                            context.startActivity(BiometricAuthHelper.createEnrollIntent())
+                        }
+                    },
+                    onToggleCameraFace = { enabled ->
+                        if (enabled && ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        } else {
+                            viewModel.setCameraFaceEnabled(enabled)
+                        }
+                    },
+                    onEnrollCameraFace = {
+                        if (ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                        ) {
+                            startFaceEnrollment()
+                        } else {
+                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                        }
+                    },
+                    onRemoveCameraFace = { viewModel.clearCameraFaceTemplate() },
                     onChangePin = { current, newPin -> viewModel.changeMasterPin(current, newPin) },
                     modifier = Modifier.padding(innerPadding)
                 )

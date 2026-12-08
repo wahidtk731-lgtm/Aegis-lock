@@ -23,6 +23,8 @@ data class SecuritySettings(
     val hasPin: Boolean = false,
     val pinLength: Int = 4,
     val biometricEnabled: Boolean = false,
+    val cameraFaceEnabled: Boolean = false,
+    val hasCameraFaceEnrolled: Boolean = false,
     val protectionEnabled: Boolean = true,
     val relockMode: RelockMode = RelockMode.IMMEDIATE,
     val relockTimerMinutes: Int = 5,
@@ -32,5 +34,6 @@ data class SecuritySettings(
 
 data class PermissionSnapshot(
     val isAccessibilityEnabled: Boolean = false,
-    val isDeviceAdminActive: Boolean = false
+    val isDeviceAdminActive: Boolean = false,
+    val isLauncherIconHidden: Boolean = false
 )

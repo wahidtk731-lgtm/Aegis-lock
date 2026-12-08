@@ -1,6 +1,8 @@
 package com.example.service
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +27,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -47,13 +50,14 @@ import com.example.ui.components.PinVaultGateLayout
 import com.example.ui.components.SystemAppBadge
 import com.example.ui.components.rememberCooldownRemainingSeconds
 import com.example.ui.lock.BiometricBridgeActivity
+import com.example.ui.lock.FaceUnlockBridgeActivity
 import com.example.ui.theme.AegisLockTheme
 import kotlinx.coroutines.launch
 
 /**
- * Renders a true Pure Liquid Glass overlay with live OS-level frosted blur (Android 12+)
- * directly on top of the locked app via TYPE_ACCESSIBILITY_OVERLAY — never opening Aegis Lock
- * as a separate window or task in Recents.
+ * Renders a 100% opaque pitch-black Pure Liquid Glass lock overlay (FLAG_SECURE)
+ * directly on top of locked apps via TYPE_ACCESSIBILITY_OVERLAY — concealing 100% of
+ * the locked app behind it and never opening Aegis Lock as a separate app in Recents.
  */
 class GlassLockOverlayController(
     private val serviceContext: Context,
@@ -97,7 +101,8 @@ class GlassLockOverlayController(
         val composeView = ComposeView(serviceContext).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
-                AegisLockTheme {
+                // Force pitch-black obsidian Liquid Glass theme for 100% opaque lock privacy
+                AegisLockTheme(darkTheme = true) {
                     val settings by app.securityPrefsRepository.settings.collectAsStateWithLifecycle(
                         initialValue = SecuritySettings()
                     )
@@ -105,10 +110,16 @@ class GlassLockOverlayController(
                     var pinInput by remember { mutableStateOf("") }
                     var errorText by remember { mutableStateOf<String?>(null) }
                     var isVerifying by remember { mutableStateOf(false) }
-                    var biometricTriggered by remember { mutableStateOf(false) }
+                    var autoPromptTriggered by remember { mutableStateOf(false) }
 
                     val biometricReady = settings.biometricEnabled &&
                         BiometricAuthHelper.canAuthenticate(serviceContext)
+                    val cameraFaceReady = settings.cameraFaceEnabled &&
+                        settings.hasCameraFaceEnrolled &&
+                        ContextCompat.checkSelfPermission(
+                            serviceContext,
+                            Manifest.permission.CAMERA
+                        ) == PackageManager.PERMISSION_GRANTED
                     val cooldownSec = rememberCooldownRemainingSeconds(settings.lockoutUntilEpochMs)
 
                     fun unlockAndDismiss() {
@@ -128,10 +139,30 @@ class GlassLockOverlayController(
                         )
                     }
 
-                    LaunchedEffect(biometricReady, cooldownSec) {
-                        if (biometricReady && cooldownSec <= 0L && !biometricTriggered) {
-                            biometricTriggered = true
-                            triggerBiometrics()
+                    fun triggerCameraFace() {
+                        if (!cameraFaceReady || cooldownSec > 0L) return
+                        FaceUnlockBridgeActivity.launchVerify(
+                            context = serviceContext,
+                            appLabel = appLabel,
+                            onSuccess = {
+                                container.post { unlockAndDismiss() }
+                            },
+                            onDismissed = {}
+                        )
+                    }
+
+                    LaunchedEffect(biometricReady, cameraFaceReady, cooldownSec) {
+                        if (cooldownSec <= 0L && !autoPromptTriggered) {
+                            when {
+                                biometricReady -> {
+                                    autoPromptTriggered = true
+                                    triggerBiometrics()
+                                }
+                                cameraFaceReady -> {
+                                    autoPromptTriggered = true
+                                    triggerCameraFace()
+                                }
+                            }
                         }
                     }
 
@@ -166,6 +197,7 @@ class GlassLockOverlayController(
                         errorMessage = errorText,
                         lockoutRemainingSec = cooldownSec,
                         showBiometricButton = biometricReady,
+                        showFaceUnlockButton = cameraFaceReady,
                         isOverlayMode = true,
                         headerContent = {
                             Column(
@@ -206,6 +238,7 @@ class GlassLockOverlayController(
                             if (pinInput.length >= 4) verifyCandidate(pinInput)
                         },
                         onBiometricClick = { triggerBiometrics() },
+                        onFaceUnlockClick = { triggerCameraFace() },
                         modifier = Modifier.safeDrawingPadding()
                     )
                 }
@@ -247,28 +280,20 @@ class GlassLockOverlayController(
     }
 
     private fun buildOverlayLayoutParams(): WindowManager.LayoutParams {
-        var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_DIM_BEHIND
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-        }
+        val flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_SECURE
 
         return WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             flags,
-            PixelFormat.TRANSLUCENT
+            PixelFormat.OPAQUE
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            dimAmount = 0.24f
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                blurBehindRadius = 72
             }
         }
     }

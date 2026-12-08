@@ -13,16 +13,20 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -46,6 +50,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.security.BiometricCapability
 import com.example.ui.PinChangeResult
 import com.example.ui.VaultUiState
 import com.example.ui.components.LiquidGlassCard
@@ -59,12 +64,18 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onToggleUninstallProtection: (Boolean) -> Unit,
+    onToggleHideIcon: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
+    onOpenSystemBiometricSettings: () -> Unit,
+    onToggleCameraFace: (Boolean) -> Unit,
+    onEnrollCameraFace: () -> Unit,
+    onRemoveCameraFace: () -> Unit,
     onChangePin: suspend (currentPin: String, newPin: String) -> PinChangeResult,
     modifier: Modifier = Modifier
 ) {
     val glass = LocalLiquidGlass.current
     var showChangePinDialog by remember { mutableStateOf(false) }
+    var showHideIconDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -74,6 +85,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -117,7 +129,7 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // 1. App Lock Guard (Zero-Notification Accessibility)
+                    // 1. App Lock Guard (Zero-Notification Accessibility + Recents Shield)
                     GlassSettingRow(
                         icon = Icons.Rounded.Shield,
                         title = stringResource(R.string.settings_guard_title),
@@ -175,34 +187,156 @@ fun SettingsScreen(
 
                     GlassHairlineDivider()
 
-                    // 3. Biometric Unlock
+                    // 3. Hide App Icon (Stealth Launcher Alias)
                     GlassSettingRow(
-                        icon = Icons.Rounded.Fingerprint,
-                        title = stringResource(R.string.settings_biometric_title),
-                        subtitle = if (uiState.biometricAvailable) {
-                            stringResource(R.string.settings_biometric_desc)
+                        icon = Icons.Rounded.VisibilityOff,
+                        title = stringResource(R.string.settings_hide_icon_title),
+                        subtitle = if (uiState.isLauncherIconHidden) {
+                            stringResource(R.string.settings_hide_icon_on)
                         } else {
-                            stringResource(R.string.settings_biometric_unavailable)
+                            stringResource(R.string.settings_hide_icon_off)
                         },
                         onClick = {
-                            if (uiState.biometricAvailable) {
-                                onToggleBiometric(!uiState.settings.biometricEnabled)
+                            if (uiState.isLauncherIconHidden) {
+                                onToggleHideIcon(false)
+                            } else {
+                                showHideIconDialog = true
                             }
                         },
-                        testTag = "settings_biometric_row",
+                        testTag = "settings_hide_icon_row",
                         trailing = {
                             LiquidGlassSwitch(
-                                checked = uiState.settings.biometricEnabled && uiState.biometricAvailable,
-                                enabled = uiState.biometricAvailable,
-                                onCheckedChange = onToggleBiometric,
-                                modifier = Modifier.testTag("settings_biometric_switch")
+                                checked = uiState.isLauncherIconHidden,
+                                onCheckedChange = { hide ->
+                                    if (hide) {
+                                        showHideIconDialog = true
+                                    } else {
+                                        onToggleHideIcon(false)
+                                    }
+                                },
+                                modifier = Modifier.testTag("settings_hide_icon_switch")
                             )
                         }
                     )
 
                     GlassHairlineDivider()
 
-                    // 4. Change PIN
+                    // 4. Fingerprint & System Face (Samsung-fixed multi-tier detection)
+                    val bioCap = uiState.biometricCapability
+                    GlassSettingRow(
+                        icon = Icons.Rounded.Fingerprint,
+                        title = stringResource(R.string.settings_biometric_title),
+                        subtitle = when (bioCap) {
+                            BiometricCapability.READY -> stringResource(R.string.settings_biometric_desc)
+                            BiometricCapability.NONE_ENROLLED -> stringResource(R.string.settings_biometric_enroll_prompt)
+                            BiometricCapability.UNAVAILABLE -> stringResource(R.string.settings_biometric_unavailable)
+                        },
+                        onClick = {
+                            when (bioCap) {
+                                BiometricCapability.READY ->
+                                    onToggleBiometric(!uiState.settings.biometricEnabled)
+                                BiometricCapability.NONE_ENROLLED ->
+                                    onOpenSystemBiometricSettings()
+                                BiometricCapability.UNAVAILABLE -> Unit
+                            }
+                        },
+                        testTag = "settings_biometric_row",
+                        trailing = {
+                            when (bioCap) {
+                                BiometricCapability.READY -> {
+                                    LiquidGlassSwitch(
+                                        checked = uiState.settings.biometricEnabled,
+                                        onCheckedChange = onToggleBiometric,
+                                        modifier = Modifier.testTag("settings_biometric_switch")
+                                    )
+                                }
+                                BiometricCapability.NONE_ENROLLED -> {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "Set up biometrics",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                BiometricCapability.UNAVAILABLE -> {
+                                    LiquidGlassSwitch(
+                                        checked = false,
+                                        enabled = false,
+                                        onCheckedChange = {},
+                                        modifier = Modifier.testTag("settings_biometric_switch")
+                                    )
+                                }
+                            }
+                        }
+                    )
+
+                    GlassHairlineDivider()
+
+                    // 5. Camera Face Unlock (On-device front-camera fallback)
+                    val faceEnrolled = uiState.settings.hasCameraFaceEnrolled
+                    GlassSettingRow(
+                        icon = Icons.Rounded.Face,
+                        title = stringResource(R.string.settings_camera_face_title),
+                        subtitle = when {
+                            faceEnrolled && uiState.settings.cameraFaceEnabled ->
+                                stringResource(R.string.settings_camera_face_ready)
+                            faceEnrolled ->
+                                stringResource(R.string.settings_camera_face_off)
+                            else ->
+                                stringResource(R.string.settings_camera_face_setup)
+                        },
+                        onClick = {
+                            if (faceEnrolled) {
+                                onToggleCameraFace(!uiState.settings.cameraFaceEnabled)
+                            } else {
+                                onEnrollCameraFace()
+                            }
+                        },
+                        testTag = "settings_camera_face_row",
+                        trailing = {
+                            if (faceEnrolled) {
+                                LiquidGlassSwitch(
+                                    checked = uiState.settings.cameraFaceEnabled,
+                                    onCheckedChange = onToggleCameraFace,
+                                    modifier = Modifier.testTag("settings_camera_face_switch")
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = "Enroll face",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    )
+
+                    if (faceEnrolled) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 72.dp, end = 18.dp, bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            TextButton(
+                                onClick = onEnrollCameraFace,
+                                modifier = Modifier.testTag("settings_face_reenroll_button")
+                            ) {
+                                Text(stringResource(R.string.settings_camera_face_re_enroll))
+                            }
+                            TextButton(
+                                onClick = onRemoveCameraFace,
+                                modifier = Modifier.testTag("settings_face_remove_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.settings_camera_face_remove),
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+
+                    GlassHairlineDivider()
+
+                    // 6. Change PIN
                     GlassSettingRow(
                         icon = Icons.Rounded.Password,
                         title = stringResource(R.string.settings_change_pin),
@@ -219,7 +353,34 @@ fun SettingsScreen(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showHideIconDialog) {
+        AlertDialog(
+            onDismissRequest = { showHideIconDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text(stringResource(R.string.settings_hide_icon_dialog_title)) },
+            text = { Text(stringResource(R.string.settings_hide_icon_dialog_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showHideIconDialog = false
+                        onToggleHideIcon(true)
+                    },
+                    modifier = Modifier.testTag("confirm_hide_icon_button")
+                ) {
+                    Text(stringResource(R.string.settings_hide_icon_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showHideIconDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     if (showChangePinDialog) {

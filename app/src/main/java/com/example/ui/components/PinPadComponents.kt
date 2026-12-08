@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
@@ -62,6 +63,7 @@ fun PinVaultGateLayout(
     errorMessage: String?,
     lockoutRemainingSec: Long,
     showBiometricButton: Boolean,
+    showFaceUnlockButton: Boolean = false,
     isOverlayMode: Boolean = false,
     confirmButtonLabel: String? = null,
     headerContent: @Composable (() -> Unit)? = null,
@@ -70,6 +72,7 @@ fun PinVaultGateLayout(
     onBackspace: () -> Unit,
     onConfirm: () -> Unit,
     onBiometricClick: () -> Unit,
+    onFaceUnlockClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val contentBlock: @Composable () -> Unit = {
@@ -82,13 +85,15 @@ fun PinVaultGateLayout(
             errorMessage = errorMessage,
             lockoutRemainingSec = lockoutRemainingSec,
             showBiometricButton = showBiometricButton,
+            showFaceUnlockButton = showFaceUnlockButton,
             confirmButtonLabel = confirmButtonLabel,
             headerContent = headerContent,
             extraBottomContent = extraBottomContent,
             onDigitPress = onDigitPress,
             onBackspace = onBackspace,
             onConfirm = onConfirm,
-            onBiometricClick = onBiometricClick
+            onBiometricClick = onBiometricClick,
+            onFaceUnlockClick = onFaceUnlockClick
         )
     }
 
@@ -113,13 +118,15 @@ private fun PinGateInnerContent(
     errorMessage: String?,
     lockoutRemainingSec: Long,
     showBiometricButton: Boolean,
+    showFaceUnlockButton: Boolean,
     confirmButtonLabel: String?,
     headerContent: @Composable (() -> Unit)?,
     extraBottomContent: @Composable (() -> Unit)?,
     onDigitPress: (String) -> Unit,
     onBackspace: () -> Unit,
     onConfirm: () -> Unit,
-    onBiometricClick: () -> Unit
+    onBiometricClick: () -> Unit,
+    onFaceUnlockClick: () -> Unit
 ) {
     val glass = LocalLiquidGlass.current
 
@@ -261,19 +268,49 @@ private fun PinGateInnerContent(
             NumericPinKeypad(
                 enabled = lockoutRemainingSec <= 0,
                 showBiometric = showBiometricButton,
+                showFaceFallbackInSlot = !showBiometricButton && showFaceUnlockButton,
                 showInlineConfirm = !allowVariableLength &&
                     confirmButtonLabel == null &&
                     pin.length >= PinSecurityManager.MIN_PIN_LENGTH,
                 onDigit = onDigitPress,
                 onBackspace = onBackspace,
                 onBiometric = onBiometricClick,
+                onFaceUnlock = onFaceUnlockClick,
                 onConfirm = onConfirm
             )
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (showBiometricButton && showFaceUnlockButton && lockoutRemainingSec <= 0) {
+                    LiquidGlassCard(
+                        shape = RoundedCornerShape(50),
+                        elevated = true,
+                        modifier = Modifier
+                            .clickable(onClick = onFaceUnlockClick)
+                            .testTag("keypad_face_unlock_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Face,
+                                contentDescription = stringResource(R.string.action_face_unlock),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.action_face_unlock),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
                 if (extraBottomContent != null) {
                     extraBottomContent()
                 }
@@ -307,10 +344,12 @@ private fun PinGateInnerContent(
 private fun NumericPinKeypad(
     enabled: Boolean,
     showBiometric: Boolean,
+    showFaceFallbackInSlot: Boolean,
     showInlineConfirm: Boolean,
     onDigit: (String) -> Unit,
     onBackspace: () -> Unit,
     onBiometric: () -> Unit,
+    onFaceUnlock: () -> Unit,
     onConfirm: () -> Unit
 ) {
     val rows = remember {
@@ -356,6 +395,20 @@ private fun NumericPinKeypad(
                         contentDescription = stringResource(R.string.action_biometric),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(30.dp)
+                    )
+                }
+            } else if (showFaceFallbackInSlot) {
+                KeypadActionButton(
+                    enabled = enabled,
+                    testTag = "keypad_face_button",
+                    accent = true,
+                    onClick = onFaceUnlock
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Face,
+                        contentDescription = stringResource(R.string.action_face_unlock),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
                     )
                 }
             } else if (showInlineConfirm) {

@@ -89,22 +89,18 @@ fun LiquidGlassBackdrop(
 }
 
 /**
- * Translucent frosted glass veil used over live Android 12+ OS FLAG_BLUR_BEHIND window blur.
+ * 100% opaque pitch-black privacy canvas used for the locked-app overlay so zero content
+ * from the locked app ever bleeds through behind the Liquid Glass keypad.
  */
 @Composable
 fun LiquidGlassOverlayVeil(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val glass = LocalLiquidGlass.current
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(glass.overlayVeilTop, glass.overlayVeilBottom)
-                )
-            ),
+            .background(Color.Black),
         content = content
     )
 }

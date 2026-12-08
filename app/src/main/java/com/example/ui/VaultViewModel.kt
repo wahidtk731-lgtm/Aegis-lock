@@ -8,6 +8,7 @@ import com.example.data.model.InstalledAppInfo
 import com.example.data.model.PermissionSnapshot
 import com.example.data.model.SecuritySettings
 import com.example.security.BiometricAuthHelper
+import com.example.security.BiometricCapability
 import com.example.security.PinVerifyResult
 import com.example.service.AppLockAccessibilityService
 import com.example.system.PermissionHelper
@@ -36,11 +37,14 @@ data class VaultUiState(
     val isScanningApps: Boolean = true,
     val effectiveLockedPackages: Set<String> = emptySet(),
     val permissions: PermissionSnapshot = PermissionSnapshot(),
-    val biometricAvailable: Boolean = false,
+    val biometricCapability: BiometricCapability = BiometricCapability.UNAVAILABLE,
     val searchQuery: String = "",
     val selectedFilter: AppFilter = AppFilter.ALL,
     val snackbarMessage: String? = null
 ) {
+    val biometricAvailable: Boolean
+        get() = biometricCapability == BiometricCapability.READY
+
     val totalLockedCount: Int
         get() = effectiveLockedPackages.size
 
@@ -58,6 +62,9 @@ data class VaultUiState(
 
     val isUninstallProtected: Boolean
         get() = permissions.isDeviceAdminActive
+
+    val isLauncherIconHidden: Boolean
+        get() = permissions.isLauncherIconHidden
 }
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -74,7 +81,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     private val _isScanningApps = MutableStateFlow(true)
     private val _permissions = MutableStateFlow(PermissionHelper.snapshot(application))
-    private val _biometricAvailable = MutableStateFlow(BiometricAuthHelper.canAuthenticate(application))
+    private val _biometricCapability = MutableStateFlow(BiometricAuthHelper.probeCapability(application))
     private val _searchQuery = MutableStateFlow("")
     private val _selectedFilter = MutableStateFlow(AppFilter.ALL)
     private val _snackbarMessage = MutableStateFlow<String?>(null)
@@ -109,9 +116,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<VaultUiState> = combine(
         coreFlow,
         uiMetaFlow,
-        _biometricAvailable,
+        _biometricCapability,
         _snackbarMessage
-    ) { core, meta, bioAvail, snackbar ->
+    ) { core, meta, bioCap, snackbar ->
         VaultUiState(
             isInitialized = meta.isInitialized,
             settings = core.settings,
@@ -120,7 +127,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             isScanningApps = meta.isScanningApps,
             effectiveLockedPackages = core.lockedPackages,
             permissions = core.permissions,
-            biometricAvailable = bioAvail,
+            biometricCapability = bioCap,
             searchQuery = meta.searchQuery,
             selectedFilter = meta.selectedFilter,
             snackbarMessage = snackbar
@@ -143,10 +150,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val prevAdmin = _permissions.value.isDeviceAdminActive
         val snapshot = PermissionHelper.snapshot(app)
         _permissions.value = snapshot
-        _biometricAvailable.value = BiometricAuthHelper.canAuthenticate(app)
+        _biometricCapability.value = BiometricAuthHelper.probeCapability(app)
 
-        // When user newly activates Device Admin Uninstall Protection, automatically guard
-        // Settings and Package Installer so nobody can disable or uninstall Aegis Lock.
         if (!prevAdmin && snapshot.isDeviceAdminActive) {
             autoGuardUninstallPaths()
         }
@@ -163,7 +168,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun completePinSetup(pin: String, enableBiometrics: Boolean): Boolean {
         if (!pinManager.isValidPinFormat(pin)) return false
         pinManager.saveNewPin(pin)
-        securityPrefs.setBiometricEnabled(enableBiometrics && _biometricAvailable.value)
+        val bioReady = _biometricCapability.value == BiometricCapability.READY
+        securityPrefs.setBiometricEnabled(enableBiometrics && bioReady)
         _permissions.value = PermissionHelper.snapshot(app)
         _isVaultUnlocked.value = true
         return true
@@ -206,6 +212,16 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _snackbarMessage.value = "Uninstall protection turned off"
     }
 
+    fun setLauncherIconHidden(hidden: Boolean) {
+        PermissionHelper.setLauncherIconHidden(app, hidden)
+        _permissions.value = PermissionHelper.snapshot(app)
+        _snackbarMessage.value = if (hidden) {
+            "App icon hidden · Reopen via Quick Settings tile or Accessibility"
+        } else {
+            "App icon restored to app drawer"
+        }
+    }
+
     fun toggleAppLock(appInfo: InstalledAppInfo, locked: Boolean) {
         viewModelScope.launch {
             appLockRepo.toggleAppLock(appInfo.packageName, appInfo.isSystemApp, locked)
@@ -217,12 +233,34 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBiometricEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            if (enabled && !_biometricAvailable.value) {
-                _snackbarMessage.value = "No biometrics set up on this device."
+            _biometricCapability.value = BiometricAuthHelper.probeCapability(app)
+            if (enabled && _biometricCapability.value != BiometricCapability.READY) {
+                _snackbarMessage.value = "Add a fingerprint or face in Phone Settings first."
                 return@launch
             }
             securityPrefs.setBiometricEnabled(enabled)
         }
+    }
+
+    fun setCameraFaceEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            securityPrefs.setCameraFaceEnabled(enabled)
+        }
+    }
+
+    fun clearCameraFaceTemplate() {
+        viewModelScope.launch {
+            securityPrefs.clearFaceTemplate()
+            _snackbarMessage.value = "Camera Face Unlock removed"
+        }
+    }
+
+    fun notifyCameraFaceEnrolled() {
+        _snackbarMessage.value = "Camera Face Unlock ready"
+    }
+
+    fun showMessage(message: String) {
+        _snackbarMessage.value = message
     }
 
     fun updateSearchQuery(query: String) {
