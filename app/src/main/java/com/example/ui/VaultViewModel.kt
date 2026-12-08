@@ -6,8 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.AegisLockApplication
 import com.example.data.model.InstalledAppInfo
 import com.example.data.model.PermissionSnapshot
-import com.example.data.model.ProfileWithApps
-import com.example.data.model.RelockMode
 import com.example.data.model.SecuritySettings
 import com.example.security.BiometricAuthHelper
 import com.example.security.PinVerifyResult
@@ -25,10 +23,6 @@ enum class AppFilter {
     ALL, SYSTEM, USER, LOCKED
 }
 
-enum class VaultTab {
-    VAULT, APPS, PROFILES, SETTINGS
-}
-
 sealed class PinChangeResult {
     data object Success : PinChangeResult()
     data class Error(val message: String) : PinChangeResult()
@@ -41,44 +35,23 @@ data class VaultUiState(
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val isScanningApps: Boolean = true,
     val effectiveLockedPackages: Set<String> = emptySet(),
-    val profiles: List<ProfileWithApps> = emptyList(),
-    val activeProfile: ProfileWithApps? = null,
     val permissions: PermissionSnapshot = PermissionSnapshot(),
-    val isServiceRunning: Boolean = false,
-    val unlockedSessionCount: Int = 0,
     val biometricAvailable: Boolean = false,
     val searchQuery: String = "",
     val selectedFilter: AppFilter = AppFilter.ALL,
     val snackbarMessage: String? = null
 ) {
-    val lockedSystemCount: Int
-        get() = installedApps.count { it.isSystemApp && it.packageName in effectiveLockedPackages }
-
-    val lockedUserCount: Int
-        get() = installedApps.count { !it.isSystemApp && it.packageName in effectiveLockedPackages }
-
     val totalLockedCount: Int
         get() = effectiveLockedPackages.size
 
-    val systemEssentials: List<InstalledAppInfo>
-        get() = installedApps.filter { it.isSystemEssential }
+    val systemAppCount: Int
+        get() = installedApps.count { it.isSystemApp }
 
-    val filteredApps: List<InstalledAppInfo>
-        get() {
-            val q = searchQuery.trim().lowercase()
-            return installedApps.filter { app ->
-                val matchesFilter = when (selectedFilter) {
-                    AppFilter.ALL -> true
-                    AppFilter.SYSTEM -> app.isSystemApp
-                    AppFilter.USER -> !app.isSystemApp
-                    AppFilter.LOCKED -> app.packageName in effectiveLockedPackages
-                }
-                val matchesQuery = q.isEmpty() ||
-                    app.label.lowercase().contains(q) ||
-                    app.packageName.lowercase().contains(q)
-                matchesFilter && matchesQuery
-            }
-        }
+    val userAppCount: Int
+        get() = installedApps.size - systemAppCount
+
+    val isProtectionActive: Boolean
+        get() = settings.protectionEnabled && permissions.hasUsageStats
 }
 
 class VaultViewModel(application: Application) : AndroidViewModel(application) {
@@ -100,41 +73,31 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedFilter = MutableStateFlow(AppFilter.ALL)
     private val _snackbarMessage = MutableStateFlow<String?>(null)
 
-    private val coreDataFlow = combine(
+    private val coreFlow = combine(
         securityPrefs.settings,
         appLockRepo.effectiveLockedPackages,
-        appLockRepo.profiles,
-        appLockRepo.activeProfile,
-        _installedApps
-    ) { settings, lockedPackages, profiles, activeProfile, installed ->
-        CoreData(settings, lockedPackages, profiles, activeProfile, installed)
+        _installedApps,
+        _permissions,
+        _biometricAvailable
+    ) { settings, lockedPackages, installed, perms, bioAvail ->
+        CoreData(settings, lockedPackages, installed, perms, bioAvail)
     }
 
-    private val metaStateFlow = combine(
+    private val uiMetaFlow = combine(
         _isInitialized,
         _isVaultUnlocked,
         _isScanningApps,
-        _permissions,
-        _biometricAvailable
-    ) { init, unlocked, scanning, perms, bioAvail ->
-        MetaState(init, unlocked, scanning, perms, bioAvail)
-    }
-
-    private val uiFilterFlow = combine(
-        AppLockMonitorService.isRunning,
-        relockEngine.unlockedSessionCount,
         _searchQuery,
-        _selectedFilter,
-        _snackbarMessage
-    ) { running, sessionCount, query, filter, snackbar ->
-        FilterAndRuntime(running, sessionCount, query, filter, snackbar)
+        _selectedFilter
+    ) { init, unlocked, scanning, query, filter ->
+        UiMeta(init, unlocked, scanning, query, filter)
     }
 
     val uiState: StateFlow<VaultUiState> = combine(
-        coreDataFlow,
-        metaStateFlow,
-        uiFilterFlow
-    ) { core, meta, runtime ->
+        coreFlow,
+        uiMetaFlow,
+        _snackbarMessage
+    ) { core, meta, snackbar ->
         VaultUiState(
             isInitialized = meta.isInitialized,
             settings = core.settings,
@@ -142,15 +105,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             installedApps = core.installedApps,
             isScanningApps = meta.isScanningApps,
             effectiveLockedPackages = core.lockedPackages,
-            profiles = core.profiles,
-            activeProfile = core.activeProfile,
-            permissions = meta.permissions,
-            isServiceRunning = runtime.isServiceRunning,
-            unlockedSessionCount = runtime.unlockedSessionCount,
-            biometricAvailable = meta.biometricAvailable,
-            searchQuery = runtime.searchQuery,
-            selectedFilter = runtime.selectedFilter,
-            snackbarMessage = runtime.snackbarMessage
+            permissions = core.permissions,
+            biometricAvailable = core.biometricAvailable,
+            searchQuery = meta.searchQuery,
+            selectedFilter = meta.selectedFilter,
+            snackbarMessage = snackbar
         )
     }.stateIn(
         scope = viewModelScope,
@@ -190,15 +149,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshInstalledApps() {
         viewModelScope.launch {
             _isScanningApps.value = true
-            val scanned = appsScanner.scanInstalledApps()
-            _installedApps.value = scanned
+            _installedApps.value = appsScanner.scanInstalledApps()
             _isScanningApps.value = false
-
-            val settings = securityPrefs.settings.first()
-            if (!settings.starterProfilesSeeded && scanned.isNotEmpty()) {
-                appLockRepo.seedStarterProfilesIfEmpty(scanned)
-                securityPrefs.markStarterProfilesSeeded()
-            }
         }
     }
 
@@ -235,41 +187,35 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         return when (val check = pinManager.verifyPin(currentPin)) {
             is PinVerifyResult.Success -> {
                 pinManager.saveNewPin(newPin)
-                _snackbarMessage.value = "Master PIN updated"
+                _snackbarMessage.value = "PIN updated"
                 PinChangeResult.Success
             }
             is PinVerifyResult.Invalid -> {
-                PinChangeResult.Error("Current PIN is incorrect (${check.attemptsRemaining} tries left).")
+                PinChangeResult.Error("Wrong current PIN (${check.attemptsRemaining} tries left).")
             }
             is PinVerifyResult.LockedOut -> {
-                PinChangeResult.Error("Locked out for ${check.remainingSeconds}s after failed attempts.")
+                PinChangeResult.Error("Wait ${check.remainingSeconds}s before trying again.")
             }
         }
     }
 
-    fun setProtectionEnabled(enabled: Boolean) {
+    fun setProtectionEnabled(enabled: Boolean): Boolean {
+        val perms = PermissionHelper.snapshot(app)
+        _permissions.value = perms
+        if (enabled && !perms.hasUsageStats) {
+            _snackbarMessage.value = "Allow Usage Access to turn on App Lock."
+            viewModelScope.launch { securityPrefs.setProtectionEnabled(false) }
+            return false
+        }
         viewModelScope.launch {
-            val perms = PermissionHelper.snapshot(app)
-            _permissions.value = perms
-            if (enabled && !perms.hasUsageStats) {
-                _snackbarMessage.value = "Enable Usage Access first to arm live protection."
-                securityPrefs.setProtectionEnabled(false)
-                return@launch
-            }
             securityPrefs.setProtectionEnabled(enabled)
             if (enabled) {
                 AppLockMonitorService.start(app)
-                _snackbarMessage.value = "Aegis Shield armed"
             } else {
                 AppLockMonitorService.stop(app)
-                _snackbarMessage.value = "Aegis Shield paused"
             }
         }
-    }
-
-    fun lockAllNow() {
-        relockEngine.lockAllNow()
-        _snackbarMessage.value = "All unlocked app sessions sealed"
+        return true
     }
 
     fun toggleAppLock(appInfo: InstalledAppInfo, locked: Boolean) {
@@ -277,77 +223,20 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             appLockRepo.toggleAppLock(appInfo.packageName, appInfo.isSystemApp, locked)
             if (locked) {
                 relockEngine.lockAllNow()
+                // Auto-enable protection when user locks an app and Usage Access is already granted
+                val current = securityPrefs.settings.first()
+                if (!current.protectionEnabled && PermissionHelper.hasUsageStatsPermission(app)) {
+                    securityPrefs.setProtectionEnabled(true)
+                    AppLockMonitorService.start(app)
+                }
             }
-        }
-    }
-
-    fun lockAllSystemEssentials() {
-        viewModelScope.launch {
-            val essentials = _installedApps.value.filter { it.isSystemEssential }
-            if (essentials.isNotEmpty()) {
-                appLockRepo.lockMultipleApps(essentials)
-                relockEngine.lockAllNow()
-                _snackbarMessage.value = "Guarded ${essentials.size} system essential apps"
-            }
-        }
-    }
-
-    fun activateProfile(profileId: Long?) {
-        viewModelScope.launch {
-            appLockRepo.activateProfile(profileId)
-            relockEngine.lockAllNow()
-            val label = if (profileId == null) {
-                "Switched to Custom Lock List"
-            } else {
-                val name = uiState.value.profiles.firstOrNull { it.profile.id == profileId }?.profile?.name
-                "Profile activated: ${name ?: "Selected"}"
-            }
-            _snackbarMessage.value = label
-        }
-    }
-
-    fun saveProfile(
-        existingId: Long?,
-        name: String,
-        description: String,
-        iconKey: String,
-        packageNames: Set<String>
-    ) {
-        if (name.isBlank() || packageNames.isEmpty()) return
-        viewModelScope.launch {
-            appLockRepo.saveProfile(existingId, name, description, iconKey, packageNames)
-            _snackbarMessage.value = if (existingId == null) {
-                "Profile \"$name\" created"
-            } else {
-                "Profile \"$name\" updated"
-            }
-        }
-    }
-
-    fun deleteProfile(profileId: Long) {
-        viewModelScope.launch {
-            appLockRepo.deleteProfile(profileId)
-            _snackbarMessage.value = "Profile deleted"
-        }
-    }
-
-    fun setRelockMode(mode: RelockMode) {
-        viewModelScope.launch {
-            securityPrefs.setRelockMode(mode)
-            relockEngine.lockAllNow()
-        }
-    }
-
-    fun setRelockTimerMinutes(minutes: Int) {
-        viewModelScope.launch {
-            securityPrefs.setRelockTimerMinutes(minutes)
         }
     }
 
     fun setBiometricEnabled(enabled: Boolean) {
         viewModelScope.launch {
             if (enabled && !_biometricAvailable.value) {
-                _snackbarMessage.value = "No biometrics enrolled on this device"
+                _snackbarMessage.value = "No biometrics set up on this device."
                 return@launch
             }
             securityPrefs.setBiometricEnabled(enabled)
@@ -369,24 +258,16 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private data class CoreData(
         val settings: SecuritySettings,
         val lockedPackages: Set<String>,
-        val profiles: List<ProfileWithApps>,
-        val activeProfile: ProfileWithApps?,
-        val installedApps: List<InstalledAppInfo>
-    )
-
-    private data class MetaState(
-        val isInitialized: Boolean,
-        val isVaultUnlocked: Boolean,
-        val isScanningApps: Boolean,
+        val installedApps: List<InstalledAppInfo>,
         val permissions: PermissionSnapshot,
         val biometricAvailable: Boolean
     )
 
-    private data class FilterAndRuntime(
-        val isServiceRunning: Boolean,
-        val unlockedSessionCount: Int,
+    private data class UiMeta(
+        val isInitialized: Boolean,
+        val isVaultUnlocked: Boolean,
+        val isScanningApps: Boolean,
         val searchQuery: String,
-        val selectedFilter: AppFilter,
-        val snackbarMessage: String?
+        val selectedFilter: AppFilter
     )
 }

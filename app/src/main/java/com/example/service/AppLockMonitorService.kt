@@ -294,14 +294,6 @@ class AppLockMonitorService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val lockAllIntent = Intent(this, AppLockMonitorService::class.java).setAction(ACTION_LOCK_ALL_NOW)
-        val lockAllPending = PendingIntent.getService(
-            this,
-            1,
-            lockAllIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(getString(R.string.notif_title))
@@ -309,7 +301,6 @@ class AppLockMonitorService : Service() {
             .setContentIntent(openPending)
             .setOngoing(true)
             .setSilent(true)
-            .addAction(0, getString(R.string.action_lock_all_now), lockAllPending)
             .build()
     }
 }

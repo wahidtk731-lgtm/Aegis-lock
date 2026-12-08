@@ -91,7 +91,7 @@ class InstalledAppsScanner(private val context: Context) {
         return withContext(Dispatchers.IO) {
             runCatching {
                 val drawable = context.packageManager.getApplicationIcon(packageName)
-                val bitmap = drawable.toBitmap(width = 96, height = 96).asImageBitmap()
+                val bitmap = drawable.toBitmap(width = 64, height = 64).asImageBitmap()
                 iconCache[packageName] = bitmap
                 bitmap
             }.getOrNull()

@@ -6,12 +6,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [
-        LockedAppEntity::class,
-        LockProfileEntity::class,
-        ProfileAppCrossRef::class
-    ],
-    version = 1,
+    entities = [LockedAppEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class AppLockDatabase : RoomDatabase() {
@@ -27,7 +23,10 @@ abstract class AppLockDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppLockDatabase::class.java,
                     "aegis_lock.db"
-                ).build().also { instance = it }
+                )
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

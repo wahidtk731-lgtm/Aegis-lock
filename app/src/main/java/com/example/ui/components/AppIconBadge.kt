@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.system.InstalledAppsScanner
+import com.example.ui.theme.LocalLiquidGlass
 
 @Composable
 fun AppIconView(
@@ -39,13 +40,14 @@ fun AppIconView(
         iconBitmap = scanner.loadAppIcon(packageName)
     }
 
-    val shape = RoundedCornerShape(12.dp)
+    val glass = LocalLiquidGlass.current
+    val shape = RoundedCornerShape(13.dp)
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+            .background(glass.glassElevatedBottom)
+            .border(1.dp, glass.specularBorderTop, shape),
         contentAlignment = Alignment.Center
     ) {
         val bmp = iconBitmap
@@ -55,7 +57,7 @@ fun AppIconView(
                 contentDescription = "$label icon",
                 modifier = Modifier
                     .size(size - 6.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(RoundedCornerShape(10.dp))
             )
         } else {
             Text(
@@ -69,13 +71,13 @@ fun AppIconView(
 
 @Composable
 fun SystemAppBadge(modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
             .clip(shape)
-            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f))
-            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f), shape)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .background(MaterialTheme.colorScheme.primaryContainer)
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), shape)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
     ) {
         Text(
             text = stringResource(R.string.badge_system),

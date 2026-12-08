@@ -2,25 +2,50 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Sleek Dark Vault — Obsidian & Emerald Palette
-val ObsidianCanvas = Color(0xFF090C10)
-val GraphiteSurface = Color(0xFF11161D)
-val GraphiteElevated = Color(0xFF18202A)
-val GraphiteHighest = Color(0xFF202A37)
-val SteelBorder = Color(0xFF263344)
-val SteelBorderSubtle = Color(0xFF1C2532)
+// iOS-Inspired Liquid Glass — Light Mode Tokens
+val LightCanvasTop = Color(0xFFE6EEF9)
+val LightCanvasMid = Color(0xFFF3F7FD)
+val LightCanvasBottom = Color(0xFFE9F0FA)
+val LightAmbientOrbPrimary = Color(0x3838BDF8)
+val LightAmbientOrbSecondary = Color(0x2B818CF8)
 
-val EmeraldPrimary = Color(0xFF10B981)
-val EmeraldMint = Color(0xFF34D399)
-val EmeraldDeep = Color(0xFF064E3B)
-val EmeraldContainer = Color(0xFF0B2E26)
-val OnEmerald = Color(0xFF021A13)
+val LightGlassFillTop = Color(0xD9FFFFFF)
+val LightGlassFillBottom = Color(0xA6FFFFFF)
+val LightGlassSurfaceSolid = Color(0xEBFFFFFF)
+val LightGlassElevatedTop = Color(0xEBFFFFFF)
+val LightGlassElevatedBottom = Color(0xCCF1F5F9)
+val LightGlassBorderTop = Color(0xFAFFFFFF)
+val LightGlassBorderBottom = Color(0x4094A3B8)
 
-val AmberWarning = Color(0xFFF59E0B)
-val AmberContainer = Color(0xFF2C200A)
-val CrimsonAlert = Color(0xFFEF4444)
-val CrimsonContainer = Color(0xFF311116)
+val LightAccentBlue = Color(0xFF007AFF)
+val LightAccentContainer = Color(0x26007AFF)
+val LightTextPrimary = Color(0xFF0F172A)
+val LightTextSecondary = Color(0xFF475569)
+val LightErrorRed = Color(0xFFDC2626)
+val LightErrorContainer = Color(0x1FDC2626)
 
-val IceWhite = Color(0xFFF1F5F9)
-val SlateSilver = Color(0xFF94A3B8)
-val SlateMuted = Color(0xFF64748B)
+// iOS-Inspired Liquid Glass — Dark Mode Tokens
+val DarkCanvasTop = Color(0xFF060A14)
+val DarkCanvasMid = Color(0xFF0C1322)
+val DarkCanvasBottom = Color(0xFF080D18)
+val DarkAmbientOrbPrimary = Color(0x330A84FF)
+val DarkAmbientOrbSecondary = Color(0x266366F1)
+
+val DarkGlassFillTop = Color(0x8C1E293B)
+val DarkGlassFillBottom = Color(0x660F172A)
+val DarkGlassSurfaceSolid = Color(0xCC131C2E)
+val DarkGlassElevatedTop = Color(0xA829374F)
+val DarkGlassElevatedBottom = Color(0x7D162033)
+val DarkGlassBorderTop = Color(0x4DFFFFFF)
+val DarkGlassBorderBottom = Color(0x14FFFFFF)
+
+val DarkAccentBlue = Color(0xFF38BDF8)
+val DarkAccentContainer = Color(0x3338BDF8)
+val DarkTextPrimary = Color(0xFFF8FAFC)
+val DarkTextSecondary = Color(0xFF94A3B8)
+val DarkErrorRed = Color(0xFFF87171)
+val DarkErrorContainer = Color(0x29EF4444)
+
+// Shared Status Accents
+val GlassActiveGreen = Color(0xFF10B981)
+val GlassWarningAmber = Color(0xFFF59E0B)

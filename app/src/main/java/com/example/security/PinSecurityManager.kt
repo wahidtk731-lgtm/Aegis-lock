@@ -6,7 +6,12 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.ceil
 
 sealed class PinVerifyResult {
@@ -18,12 +23,15 @@ sealed class PinVerifyResult {
 class PinSecurityManager(
     private val prefsRepo: SecurityPreferencesRepository
 ) {
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     companion object {
         const val MIN_PIN_LENGTH = 4
         const val MAX_PIN_LENGTH = 6
         const val MAX_FAILED_ATTEMPTS = 5
         const val COOLDOWN_DURATION_MS = 30_000L
-        private const val PBKDF2_ITERATIONS = 100_000
+        // Fast mobile-tuned PBKDF2 cost (~10-20ms on Android) paired with 5-attempt lockout
+        const val FAST_PBKDF2_ITERATIONS = 10_000
         private const val KEY_LENGTH_BITS = 256
         private const val SALT_BYTES = 16
     }
@@ -34,12 +42,16 @@ class PinSecurityManager(
 
     suspend fun saveNewPin(pin: String) {
         require(isValidPinFormat(pin)) { "PIN must be 4 to 6 digits." }
-        val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
-        val hash = deriveKey(pin, salt)
+        val (hashB64, saltB64) = withContext(Dispatchers.Default) {
+            val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
+            val hash = deriveKey(pin, salt, FAST_PBKDF2_ITERATIONS)
+            Base64.encodeToString(hash, Base64.NO_WRAP) to Base64.encodeToString(salt, Base64.NO_WRAP)
+        }
         prefsRepo.savePinCredential(
-            hashBase64 = Base64.encodeToString(hash, Base64.NO_WRAP),
-            saltBase64 = Base64.encodeToString(salt, Base64.NO_WRAP),
-            pinLength = pin.length
+            hashBase64 = hashB64,
+            saltBase64 = saltB64,
+            pinLength = pin.length,
+            iterations = FAST_PBKDF2_ITERATIONS
         )
     }
 
@@ -53,12 +65,24 @@ class PinSecurityManager(
         val stored = prefsRepo.getStoredPinCredential()
             ?: return PinVerifyResult.Invalid(MAX_FAILED_ATTEMPTS)
 
-        val salt = Base64.decode(stored.saltBase64, Base64.NO_WRAP)
-        val expectedHash = Base64.decode(stored.hashBase64, Base64.NO_WRAP)
-        val candidateHash = deriveKey(pin, salt)
+        val matched = withContext(Dispatchers.Default) {
+            val salt = Base64.decode(stored.saltBase64, Base64.NO_WRAP)
+            val expectedHash = Base64.decode(stored.hashBase64, Base64.NO_WRAP)
+            val candidateHash = deriveKey(pin, salt, stored.iterations)
+            MessageDigest.isEqual(expectedHash, candidateHash)
+        }
 
-        return if (MessageDigest.isEqual(expectedHash, candidateHash)) {
-            prefsRepo.resetFailedAttempts()
+        return if (matched) {
+            // Reset failed attempts & upgrade legacy slow iteration counts asynchronously
+            // so the lock screen dismisses immediately without waiting for disk I/O.
+            backgroundScope.launch {
+                if (currentSettings.failedAttempts > 0 || currentSettings.lockoutUntilEpochMs > 0L) {
+                    prefsRepo.resetFailedAttempts()
+                }
+                if (stored.iterations != FAST_PBKDF2_ITERATIONS) {
+                    saveNewPin(pin)
+                }
+            }
             PinVerifyResult.Success
         } else {
             val newFailures = currentSettings.failedAttempts + 1
@@ -73,10 +97,8 @@ class PinSecurityManager(
         }
     }
 
-    fun hashForTesting(pin: String, salt: ByteArray): ByteArray = deriveKey(pin, salt)
-
-    private fun deriveKey(pin: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(pin.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
+    private fun deriveKey(pin: String, salt: ByteArray, iterations: Int): ByteArray {
+        val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, KEY_LENGTH_BITS)
         return try {
             SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
                 .generateSecret(spec)

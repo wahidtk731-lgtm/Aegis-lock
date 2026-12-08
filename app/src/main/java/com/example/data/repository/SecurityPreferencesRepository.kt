@@ -22,7 +22,8 @@ private val Context.aegisSecurityDataStore: DataStore<Preferences> by preference
 data class StoredPinCredential(
     val hashBase64: String,
     val saltBase64: String,
-    val pinLength: Int
+    val pinLength: Int,
+    val iterations: Int
 )
 
 class SecurityPreferencesRepository(private val context: Context) {
@@ -31,45 +32,66 @@ class SecurityPreferencesRepository(private val context: Context) {
         val PIN_HASH = stringPreferencesKey("pin_hash")
         val PIN_SALT = stringPreferencesKey("pin_salt")
         val PIN_LENGTH = intPreferencesKey("pin_length")
+        val PIN_ITERATIONS = intPreferencesKey("pin_iterations")
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val PROTECTION_ENABLED = booleanPreferencesKey("protection_enabled")
-        val RELOCK_MODE = stringPreferencesKey("relock_mode")
-        val RELOCK_TIMER_MINUTES = intPreferencesKey("relock_timer_minutes")
         val FAILED_ATTEMPTS = intPreferencesKey("failed_attempts")
         val LOCKOUT_UNTIL_MS = longPreferencesKey("lockout_until_ms")
-        val STARTER_PROFILES_SEEDED = booleanPreferencesKey("starter_profiles_seeded")
     }
+
+    @Volatile
+    private var cachedCredential: StoredPinCredential? = null
 
     val settings: Flow<SecuritySettings> = context.aegisSecurityDataStore.data.map { prefs ->
         val hash = prefs[Keys.PIN_HASH]
         val salt = prefs[Keys.PIN_SALT]
+        val len = prefs[Keys.PIN_LENGTH] ?: 4
+        val iterations = prefs[Keys.PIN_ITERATIONS] ?: 100_000
+        if (!hash.isNullOrBlank() && !salt.isNullOrBlank()) {
+            cachedCredential = StoredPinCredential(hash, salt, len, iterations)
+        } else {
+            cachedCredential = null
+        }
         SecuritySettings(
             hasPin = !hash.isNullOrBlank() && !salt.isNullOrBlank(),
-            pinLength = prefs[Keys.PIN_LENGTH] ?: 4,
+            pinLength = len,
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
             protectionEnabled = prefs[Keys.PROTECTION_ENABLED] ?: false,
-            relockMode = RelockMode.fromKey(prefs[Keys.RELOCK_MODE]),
-            relockTimerMinutes = prefs[Keys.RELOCK_TIMER_MINUTES] ?: 5,
+            relockMode = RelockMode.IMMEDIATE,
+            relockTimerMinutes = 5,
             failedAttempts = prefs[Keys.FAILED_ATTEMPTS] ?: 0,
-            lockoutUntilEpochMs = prefs[Keys.LOCKOUT_UNTIL_MS] ?: 0L,
-            starterProfilesSeeded = prefs[Keys.STARTER_PROFILES_SEEDED] ?: false
+            lockoutUntilEpochMs = prefs[Keys.LOCKOUT_UNTIL_MS] ?: 0L
         )
     }
 
     suspend fun getStoredPinCredential(): StoredPinCredential? {
+        cachedCredential?.let { return it }
         val prefs = context.aegisSecurityDataStore.data.first()
         val hash = prefs[Keys.PIN_HASH] ?: return null
         val salt = prefs[Keys.PIN_SALT] ?: return null
-        val len = prefs[Keys.PIN_LENGTH] ?: 4
         if (hash.isBlank() || salt.isBlank()) return null
-        return StoredPinCredential(hashBase64 = hash, saltBase64 = salt, pinLength = len)
+        val cred = StoredPinCredential(
+            hashBase64 = hash,
+            saltBase64 = salt,
+            pinLength = prefs[Keys.PIN_LENGTH] ?: 4,
+            iterations = prefs[Keys.PIN_ITERATIONS] ?: 100_000
+        )
+        cachedCredential = cred
+        return cred
     }
 
-    suspend fun savePinCredential(hashBase64: String, saltBase64: String, pinLength: Int) {
+    suspend fun savePinCredential(
+        hashBase64: String,
+        saltBase64: String,
+        pinLength: Int,
+        iterations: Int
+    ) {
+        cachedCredential = StoredPinCredential(hashBase64, saltBase64, pinLength, iterations)
         context.aegisSecurityDataStore.edit { prefs ->
             prefs[Keys.PIN_HASH] = hashBase64
             prefs[Keys.PIN_SALT] = saltBase64
             prefs[Keys.PIN_LENGTH] = pinLength
+            prefs[Keys.PIN_ITERATIONS] = iterations
             prefs[Keys.FAILED_ATTEMPTS] = 0
             prefs[Keys.LOCKOUT_UNTIL_MS] = 0L
         }
@@ -87,18 +109,6 @@ class SecurityPreferencesRepository(private val context: Context) {
         }
     }
 
-    suspend fun setRelockMode(mode: RelockMode) {
-        context.aegisSecurityDataStore.edit { prefs ->
-            prefs[Keys.RELOCK_MODE] = mode.storageKey
-        }
-    }
-
-    suspend fun setRelockTimerMinutes(minutes: Int) {
-        context.aegisSecurityDataStore.edit { prefs ->
-            prefs[Keys.RELOCK_TIMER_MINUTES] = minutes.coerceIn(1, 60)
-        }
-    }
-
     suspend fun recordFailedAttempt(newCount: Int, lockoutUntilMs: Long) {
         context.aegisSecurityDataStore.edit { prefs ->
             prefs[Keys.FAILED_ATTEMPTS] = newCount
@@ -108,14 +118,10 @@ class SecurityPreferencesRepository(private val context: Context) {
 
     suspend fun resetFailedAttempts() {
         context.aegisSecurityDataStore.edit { prefs ->
-            prefs[Keys.FAILED_ATTEMPTS] = 0
-            prefs[Keys.LOCKOUT_UNTIL_MS] = 0L
-        }
-    }
-
-    suspend fun markStarterProfilesSeeded() {
-        context.aegisSecurityDataStore.edit { prefs ->
-            prefs[Keys.STARTER_PROFILES_SEEDED] = true
+            if ((prefs[Keys.FAILED_ATTEMPTS] ?: 0) != 0 || (prefs[Keys.LOCKOUT_UNTIL_MS] ?: 0L) != 0L) {
+                prefs[Keys.FAILED_ATTEMPTS] = 0
+                prefs[Keys.LOCKOUT_UNTIL_MS] = 0L
+            }
         }
     }
 }

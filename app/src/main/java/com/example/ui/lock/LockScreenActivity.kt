@@ -2,10 +2,9 @@ package com.example.ui.lock
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.OnBackPressedCallback
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,6 +26,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.AegisLockApplication
 import com.example.R
+import com.example.data.model.SecuritySettings
 import com.example.security.BiometricAuthHelper
 import com.example.security.PinVerifyResult
 import com.example.ui.components.AppIconView
@@ -60,10 +59,7 @@ class LockScreenActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
-        )
+        enableEdgeToEdge()
 
         targetPackage = intent.getStringExtra(EXTRA_TARGET_PACKAGE).orEmpty()
         isTestMode = intent.getBooleanExtra(EXTRA_TEST_MODE, false)
@@ -82,15 +78,14 @@ class LockScreenActivity : FragmentActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     if (isTestMode) {
-                        finish()
+                        finishInstantly()
                     } else {
-                        // Return safely to Home screen so the locked app cannot be accessed
                         val homeIntent = Intent(Intent.ACTION_MAIN).apply {
                             addCategory(Intent.CATEGORY_HOME)
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
                         }
                         startActivity(homeIntent)
-                        finish()
+                        finishInstantly()
                     }
                 }
             }
@@ -99,12 +94,12 @@ class LockScreenActivity : FragmentActivity() {
         setContent {
             AegisLockTheme {
                 val settings by app.securityPrefsRepository.settings.collectAsStateWithLifecycle(
-                    initialValue = com.example.data.model.SecuritySettings()
+                    initialValue = SecuritySettings()
                 )
                 val scope = rememberCoroutineScope()
                 var pinInput by remember { mutableStateOf("") }
                 var errorText by remember { mutableStateOf<String?>(null) }
-                var shakeKey by remember { mutableIntStateOf(0) }
+                var isVerifying by remember { mutableStateOf(false) }
                 var biometricTriggered by remember { mutableStateOf(false) }
 
                 val biometricReady = settings.biometricEnabled &&
@@ -115,7 +110,7 @@ class LockScreenActivity : FragmentActivity() {
                     if (!isTestMode && targetPackage.isNotBlank()) {
                         app.relockEngine.markUnlocked(targetPackage)
                     }
-                    finish()
+                    finishInstantly()
                 }
 
                 fun launchBiometrics() {
@@ -139,35 +134,34 @@ class LockScreenActivity : FragmentActivity() {
                 }
 
                 fun verifyCandidate(candidate: String) {
+                    if (isVerifying) return
+                    isVerifying = true
                     scope.launch {
-                        when (val res = app.pinSecurityManager.verifyPin(candidate)) {
-                            is PinVerifyResult.Success -> completeUnlock()
-                            is PinVerifyResult.Invalid -> {
-                                errorText = "Incorrect PIN (${res.attemptsRemaining} tries left)"
-                                pinInput = ""
-                                shakeKey++
+                        try {
+                            when (val res = app.pinSecurityManager.verifyPin(candidate)) {
+                                is PinVerifyResult.Success -> completeUnlock()
+                                is PinVerifyResult.Invalid -> {
+                                    errorText = "Wrong PIN (${res.attemptsRemaining} tries left)"
+                                    pinInput = ""
+                                }
+                                is PinVerifyResult.LockedOut -> {
+                                    errorText = null
+                                    pinInput = ""
+                                }
                             }
-                            is PinVerifyResult.LockedOut -> {
-                                errorText = null
-                                pinInput = ""
-                                shakeKey++
-                            }
+                        } finally {
+                            isVerifying = false
                         }
                     }
                 }
 
                 PinVaultGateLayout(
-                    title = if (isTestMode) "Lock Gate Preview" else appLabel,
-                    subtitle = if (isTestMode) {
-                        "Verify with your PIN or biometrics to dismiss preview"
-                    } else {
-                        stringResource(R.string.unlock_app_subtitle)
-                    },
+                    title = appLabel,
+                    subtitle = stringResource(R.string.unlock_app_subtitle),
                     pin = pinInput,
                     expectedLength = settings.pinLength,
                     allowVariableLength = false,
                     errorMessage = errorText,
-                    errorShakeKey = shakeKey,
                     lockoutRemainingSec = cooldownSec,
                     showBiometricButton = biometricReady,
                     headerContent = {
@@ -180,16 +174,17 @@ class LockScreenActivity : FragmentActivity() {
                                     packageName = targetPackage,
                                     label = appLabel,
                                     scanner = scanner,
-                                    size = 68.dp
+                                    size = 66.dp
                                 )
                             }
                             if (isSystemApp) {
-                                Spacer(modifier = Modifier.height(10.dp))
+                                Spacer(modifier = Modifier.height(8.dp))
                                 SystemAppBadge()
                             }
                         }
                     },
                     onDigitPress = { digit ->
+                        if (isVerifying) return@PinVaultGateLayout
                         errorText = null
                         if (pinInput.length < settings.pinLength) {
                             val updated = pinInput + digit
@@ -200,20 +195,29 @@ class LockScreenActivity : FragmentActivity() {
                         }
                     },
                     onBackspace = {
+                        if (isVerifying) return@PinVaultGateLayout
                         errorText = null
                         if (pinInput.isNotEmpty()) {
                             pinInput = pinInput.dropLast(1)
                         }
                     },
                     onConfirm = {
-                        if (pinInput.length >= 4) {
-                            verifyCandidate(pinInput)
-                        }
+                        if (pinInput.length >= 4) verifyCandidate(pinInput)
                     },
                     onBiometricClick = { launchBiometrics() },
                     modifier = Modifier.safeDrawingPadding()
                 )
             }
+        }
+    }
+
+    private fun finishInstantly() {
+        finish()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
         }
     }
 }

@@ -1,7 +1,5 @@
 package com.example.data.model
 
-import com.example.data.local.LockProfileEntity
-
 enum class RelockMode(val storageKey: String) {
     IMMEDIATE("IMMEDIATE"),
     SCREEN_OFF("SCREEN_OFF"),
@@ -21,11 +19,6 @@ data class InstalledAppInfo(
     val hasLauncherEntry: Boolean
 )
 
-data class ProfileWithApps(
-    val profile: LockProfileEntity,
-    val packageNames: Set<String>
-)
-
 data class SecuritySettings(
     val hasPin: Boolean = false,
     val pinLength: Int = 4,
@@ -34,8 +27,7 @@ data class SecuritySettings(
     val relockMode: RelockMode = RelockMode.IMMEDIATE,
     val relockTimerMinutes: Int = 5,
     val failedAttempts: Int = 0,
-    val lockoutUntilEpochMs: Long = 0L,
-    val starterProfilesSeeded: Boolean = false
+    val lockoutUntilEpochMs: Long = 0L
 )
 
 data class PermissionSnapshot(
