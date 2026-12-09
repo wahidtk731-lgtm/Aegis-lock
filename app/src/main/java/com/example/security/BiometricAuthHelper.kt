@@ -19,8 +19,8 @@ enum class BiometricCapability {
 
 /**
  * Multi-tier biometric helper that fixes Samsung One UI false-unavailable checks
- * by probing BIOMETRIC_WEAK (Fingerprint + System Face), BIOMETRIC_STRONG (Fingerprint),
- * legacy BiometricManager, and FingerprintManager hardware state in order.
+ * and returns the active BiometricPrompt handle so PIN entry/unlock can immediately
+ * cancel any in-flight fingerprint prompt.
  */
 object BiometricAuthHelper {
 
@@ -43,7 +43,6 @@ object BiometricAuthHelper {
         }.getOrDefault(BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED)
         if (legacyStatus == BiometricManager.BIOMETRIC_SUCCESS) return BiometricCapability.READY
 
-        // Samsung One UI (Android 9–12) fallback: check FingerprintManager directly
         val legacyFpState = checkLegacyFingerprintManager(context)
         if (legacyFpState == BiometricCapability.READY) return BiometricCapability.READY
 
@@ -87,10 +86,10 @@ object BiometricAuthHelper {
         onSuccess: () -> Unit,
         onFallbackToPin: () -> Unit,
         onError: (String) -> Unit
-    ) {
+    ): BiometricPrompt? {
         if (!canAuthenticate(activity)) {
             onFallbackToPin()
-            return
+            return null
         }
 
         val executor = ContextCompat.getMainExecutor(activity)
@@ -115,7 +114,6 @@ object BiometricAuthHelper {
             .setTitle(title)
             .setSubtitle(subtitle)
             .setNegativeButtonText(negativeButtonText)
-            // Passive Face Unlock succeeds instantly without needing an extra "Confirm" tap
             .setConfirmationRequired(false)
 
         val resolvedAuthenticators = resolveSupportedAuthenticators(activity)
@@ -123,28 +121,30 @@ object BiometricAuthHelper {
             builder.setAllowedAuthenticators(resolvedAuthenticators)
         }
 
-        runCatching {
-            val promptInfo = builder.build()
-            BiometricPrompt(activity, executor, callback).authenticate(promptInfo)
-        }.onFailure {
-            // Safe fallback without explicit authenticator flags for older OEM HALs
-            val fallbackInfo = BiometricPrompt.PromptInfo.Builder()
-                .setTitle(title)
-                .setSubtitle(subtitle)
-                .setNegativeButtonText(negativeButtonText)
-                .setConfirmationRequired(false)
-                .build()
-            runCatching {
-                BiometricPrompt(activity, executor, callback).authenticate(fallbackInfo)
-            }.onFailure {
-                onFallbackToPin()
-            }
+        val prompt = BiometricPrompt(activity, executor, callback)
+        val launched = runCatching {
+            prompt.authenticate(builder.build())
+        }.isSuccess
+        if (launched) return prompt
+
+        // Safe fallback without explicit authenticator flags for older OEM HALs
+        val fallbackInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setNegativeButtonText(negativeButtonText)
+            .setConfirmationRequired(false)
+            .build()
+        val fallbackOk = runCatching {
+            prompt.authenticate(fallbackInfo)
+        }.isSuccess
+        return if (fallbackOk) prompt else {
+            onFallbackToPin()
+            null
         }
     }
 
     private fun resolveSupportedAuthenticators(context: Context): Int? {
         val manager = BiometricManager.from(context)
-        // Prefer BIOMETRIC_WEAK so BOTH Fingerprint AND System Face Recognition are enabled
         val weakOk = runCatching {
             manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK) ==
                 BiometricManager.BIOMETRIC_SUCCESS

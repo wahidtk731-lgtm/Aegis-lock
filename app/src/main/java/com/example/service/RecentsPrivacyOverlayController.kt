@@ -51,11 +51,13 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.R
 import com.example.ui.theme.AegisLockTheme
+import kotlin.math.abs
 
 /**
- * Solid pitch-black FLAG_SECURE privacy cover rendered over the Recents / Overview card area
- * (~top 74% of the screen) whenever Recents opens after using a locked app, while leaving the
- * bottom "Close all" button and navigation bar 100% unobstructed and tappable.
+ * Solid pitch-black FLAG_SECURE privacy cover rendered over the Recents / "Close all"
+ * app card viewport. Dynamically aligns its bottom edge directly above the "Close all" button
+ * (falling back to ~74% of screen height) so locked app previews are 100% blacked out while
+ * the "Close all" button and navigation bar stay completely visible and tappable.
  */
 class RecentsPrivacyOverlayController(
     private val serviceContext: Context,
@@ -65,13 +67,25 @@ class RecentsPrivacyOverlayController(
         serviceContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
     private var rootView: FrameLayout? = null
+    private var currentParams: WindowManager.LayoutParams? = null
     private var lifecycleOwner: CoverLifecycleOwner? = null
 
     val isShowing: Boolean
         get() = rootView != null
 
-    fun showCover() {
-        if (rootView != null) return
+    fun showCover(closeAllTopPx: Int? = null) {
+        val targetHeight = computeCoverHeightPx(closeAllTopPx)
+
+        // Already visible: smoothly update height if we refined the exact "Close all" position
+        val existingView = rootView
+        val existingParams = currentParams
+        if (existingView != null && existingParams != null) {
+            if (abs(existingParams.height - targetHeight) > 24) {
+                existingParams.height = targetHeight
+                runCatching { windowManager.updateViewLayout(existingView, existingParams) }
+            }
+            return
+        }
 
         val owner = CoverLifecycleOwner()
         owner.onCreate()
@@ -182,14 +196,9 @@ class RecentsPrivacyOverlayController(
             )
         )
 
-        val screenHeight = resolveScreenHeightPx()
-        // Cover the top ~74% where Recents preview cards live, leaving Samsung's "Close all" bar
-        // and navigation buttons at the bottom completely unobstructed and tappable.
-        val coverHeight = (screenHeight * 0.74f).toInt().coerceAtLeast(300)
-
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            coverHeight,
+            targetHeight,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -211,6 +220,7 @@ class RecentsPrivacyOverlayController(
         if (added) {
             owner.onResume()
             rootView = container
+            currentParams = params
         } else {
             owner.onDestroy()
             lifecycleOwner = null
@@ -220,11 +230,25 @@ class RecentsPrivacyOverlayController(
     fun dismissCover() {
         val view = rootView
         rootView = null
+        currentParams = null
         if (view != null) {
             runCatching { windowManager.removeViewImmediate(view) }
         }
         lifecycleOwner?.onDestroy()
         lifecycleOwner = null
+    }
+
+    private fun computeCoverHeightPx(closeAllTopPx: Int?): Int {
+        val screenHeight = resolveScreenHeightPx()
+        val minHeight = (screenHeight * 0.48f).toInt()
+        val maxHeight = (screenHeight * 0.85f).toInt()
+        val defaultHeight = (screenHeight * 0.74f).toInt().coerceAtLeast(300)
+
+        if (closeAllTopPx != null && closeAllTopPx in minHeight..screenHeight) {
+            val gapPx = (10f * serviceContext.resources.displayMetrics.density).toInt()
+            return (closeAllTopPx - gapPx).coerceIn(minHeight, maxHeight)
+        }
+        return defaultHeight
     }
 
     private fun resolveScreenHeightPx(): Int {

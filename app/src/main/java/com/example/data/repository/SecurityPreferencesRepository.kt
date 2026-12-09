@@ -5,10 +5,12 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.LockBackgroundStyle
 import com.example.data.model.RelockMode
 import com.example.data.model.SecuritySettings
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +38,8 @@ class SecurityPreferencesRepository(private val context: Context) {
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val CAMERA_FACE_ENABLED = booleanPreferencesKey("camera_face_enabled")
         val CAMERA_FACE_TEMPLATE = stringPreferencesKey("camera_face_template")
+        val LOCK_BG_STYLE = stringPreferencesKey("lock_bg_style")
+        val LOCK_BG_DIM = floatPreferencesKey("lock_bg_dim")
         val PROTECTION_ENABLED = booleanPreferencesKey("protection_enabled")
         val FAILED_ATTEMPTS = intPreferencesKey("failed_attempts")
         val LOCKOUT_UNTIL_MS = longPreferencesKey("lockout_until_ms")
@@ -67,6 +71,8 @@ class SecurityPreferencesRepository(private val context: Context) {
             biometricEnabled = prefs[Keys.BIOMETRIC_ENABLED] ?: false,
             cameraFaceEnabled = prefs[Keys.CAMERA_FACE_ENABLED] ?: false,
             hasCameraFaceEnrolled = !faceTemplate.isNullOrBlank(),
+            lockBackgroundStyle = LockBackgroundStyle.fromKey(prefs[Keys.LOCK_BG_STYLE]),
+            lockBackgroundDim = (prefs[Keys.LOCK_BG_DIM] ?: 0.45f).coerceIn(0f, 0.85f),
             protectionEnabled = prefs[Keys.PROTECTION_ENABLED] ?: false,
             relockMode = RelockMode.IMMEDIATE,
             relockTimerMinutes = 5,
@@ -117,6 +123,13 @@ class SecurityPreferencesRepository(private val context: Context) {
     suspend fun setCameraFaceEnabled(enabled: Boolean) {
         context.aegisSecurityDataStore.edit { prefs ->
             prefs[Keys.CAMERA_FACE_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setLockBackground(style: LockBackgroundStyle, dimAlpha: Float) {
+        context.aegisSecurityDataStore.edit { prefs ->
+            prefs[Keys.LOCK_BG_STYLE] = style.storageKey
+            prefs[Keys.LOCK_BG_DIM] = dimAlpha.coerceIn(0f, 0.85f)
         }
     }
 

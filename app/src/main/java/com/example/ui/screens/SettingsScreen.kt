@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -50,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.LockBackgroundStyle
 import com.example.security.BiometricCapability
 import com.example.ui.PinChangeResult
 import com.example.ui.VaultUiState
@@ -70,6 +72,7 @@ fun SettingsScreen(
     onToggleCameraFace: (Boolean) -> Unit,
     onEnrollCameraFace: () -> Unit,
     onRemoveCameraFace: () -> Unit,
+    onOpenLockBackground: () -> Unit,
     onChangePin: suspend (currentPin: String, newPin: String) -> PinChangeResult,
     modifier: Modifier = Modifier
 ) {
@@ -336,7 +339,32 @@ fun SettingsScreen(
 
                     GlassHairlineDivider()
 
-                    // 6. Change PIN
+                    // 6. Lock Screen Background (Live Preview Customizer, Pitch Black Default)
+                    val bgSubtitle = when (uiState.settings.lockBackgroundStyle) {
+                        LockBackgroundStyle.PITCH_BLACK -> stringResource(R.string.settings_lock_bg_pitch_black)
+                        LockBackgroundStyle.MIDNIGHT_OBSIDIAN -> stringResource(R.string.settings_lock_bg_obsidian)
+                        LockBackgroundStyle.EMERALD_VAULT -> stringResource(R.string.settings_lock_bg_emerald)
+                        LockBackgroundStyle.DEEP_SAPPHIRE -> stringResource(R.string.settings_lock_bg_sapphire)
+                        LockBackgroundStyle.CUSTOM_IMAGE -> stringResource(R.string.settings_lock_bg_custom)
+                    }
+                    GlassSettingRow(
+                        icon = Icons.Rounded.Wallpaper,
+                        title = stringResource(R.string.settings_lock_bg_title),
+                        subtitle = bgSubtitle,
+                        onClick = onOpenLockBackground,
+                        testTag = "settings_lock_bg_row",
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    )
+
+                    GlassHairlineDivider()
+
+                    // 7. Change PIN
                     GlassSettingRow(
                         icon = Icons.Rounded.Password,
                         title = stringResource(R.string.settings_change_pin),

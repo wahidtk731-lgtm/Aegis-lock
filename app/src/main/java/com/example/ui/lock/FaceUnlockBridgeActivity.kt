@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -19,20 +20,28 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -57,46 +67,63 @@ import com.example.AegisLockApplication
 import com.example.R
 import com.example.security.CameraFaceUnlockEngine
 import com.example.ui.theme.AegisLockTheme
+import java.lang.ref.WeakReference
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+enum class FaceScanOutcome {
+    VERIFIED,
+    SWITCH_TO_FINGERPRINT,
+    FALLBACK_TO_PIN
+}
+
 object FaceUnlockBridgeBus {
-    @Volatile
-    var onSuccess: (() -> Unit)? = null
+    val activeSessionId = AtomicLong(0L)
 
     @Volatile
-    var onDismissed: (() -> Unit)? = null
+    var onOutcome: ((FaceScanOutcome) -> Unit)? = null
+
+    @Volatile
+    var activeActivityRef: WeakReference<FaceUnlockBridgeActivity>? = null
 
     fun clear() {
-        onSuccess = null
-        onDismissed = null
+        onOutcome = null
     }
 }
 
 /**
- * Pitch-black, FLAG_SECURE, no-Recents front-camera Face Unlock bridge used for both
- * enrolling a face template (from Settings) and verifying a face directly over a locked app.
+ * Pitch-black, FLAG_SECURE, no-Recents front-camera Face Unlock bridge.
+ * In VERIFY mode:
+ *  - Shows both Fingerprint (when available) and PIN fallback buttons directly on screen.
+ *  - Automatically falls back to PIN after 2 seconds if no matching face is recognized.
  */
 class FaceUnlockBridgeActivity : FragmentActivity() {
 
     companion object {
         private const val EXTRA_MODE = "extra_mode"
         private const val EXTRA_LABEL = "extra_label"
+        private const val EXTRA_SHOW_FINGERPRINT = "extra_show_fingerprint"
+        private const val EXTRA_SESSION_ID = "extra_session_id"
         const val MODE_ENROLL = "enroll"
         const val MODE_VERIFY = "verify"
+        private const val VERIFY_TIMEOUT_MS = 2_000L
 
         fun launchVerify(
             context: Context,
             appLabel: String,
-            onSuccess: () -> Unit,
-            onDismissed: () -> Unit
+            canUseFingerprint: Boolean,
+            onOutcome: (FaceScanOutcome) -> Unit
         ) {
-            FaceUnlockBridgeBus.onSuccess = onSuccess
-            FaceUnlockBridgeBus.onDismissed = onDismissed
+            val sessionId = FaceUnlockBridgeBus.activeSessionId.incrementAndGet()
+            FaceUnlockBridgeBus.onOutcome = onOutcome
             val intent = Intent(context, FaceUnlockBridgeActivity::class.java).apply {
                 putExtra(EXTRA_MODE, MODE_VERIFY)
                 putExtra(EXTRA_LABEL, appLabel)
+                putExtra(EXTRA_SHOW_FINGERPRINT, canUseFingerprint)
+                putExtra(EXTRA_SESSION_ID, sessionId)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_NO_ANIMATION or
@@ -111,10 +138,13 @@ class FaceUnlockBridgeActivity : FragmentActivity() {
             onEnrolled: () -> Unit,
             onCancelled: () -> Unit
         ) {
-            FaceUnlockBridgeBus.onSuccess = onEnrolled
-            FaceUnlockBridgeBus.onDismissed = onCancelled
+            val sessionId = FaceUnlockBridgeBus.activeSessionId.incrementAndGet()
+            FaceUnlockBridgeBus.onOutcome = { outcome ->
+                if (outcome == FaceScanOutcome.VERIFIED) onEnrolled() else onCancelled()
+            }
             val intent = Intent(context, FaceUnlockBridgeActivity::class.java).apply {
                 putExtra(EXTRA_MODE, MODE_ENROLL)
+                putExtra(EXTRA_SESSION_ID, sessionId)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_NO_ANIMATION or
@@ -123,22 +153,41 @@ class FaceUnlockBridgeActivity : FragmentActivity() {
             }
             runCatching { context.startActivity(intent) }
         }
+
+        fun cancelActiveScanner() {
+            FaceUnlockBridgeBus.activeSessionId.incrementAndGet()
+            FaceUnlockBridgeBus.clear()
+            val active = FaceUnlockBridgeBus.activeActivityRef?.get()
+            FaceUnlockBridgeBus.activeActivityRef = null
+            active?.runOnUiThread {
+                active.finishSilently()
+            }
+        }
     }
 
     private val analysisExecutor = Executors.newSingleThreadExecutor()
     private val finished = AtomicBoolean(false)
+    private var mySessionId: Long = -1L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
 
+        mySessionId = intent.getLongExtra(EXTRA_SESSION_ID, -1L)
+        if (mySessionId != FaceUnlockBridgeBus.activeSessionId.get()) {
+            finishSilently()
+            return
+        }
+        FaceUnlockBridgeBus.activeActivityRef = WeakReference(this)
+
         val mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_VERIFY
         val targetLabel = intent.getStringExtra(EXTRA_LABEL) ?: getString(R.string.app_name)
+        val showFingerprint = intent.getBooleanExtra(EXTRA_SHOW_FINGERPRINT, false)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            dismissWithCancel()
+            completeWith(FaceScanOutcome.FALLBACK_TO_PIN)
             return
         }
 
@@ -151,38 +200,32 @@ class FaceUnlockBridgeActivity : FragmentActivity() {
                 emptyList()
             }
             if (mode == MODE_VERIFY && enrolledTemplates.isEmpty()) {
-                dismissWithCancel()
+                completeWith(FaceScanOutcome.FALLBACK_TO_PIN)
                 return@launch
             }
 
             setContent {
                 AegisLockTheme(darkTheme = true) {
+                    BackHandler {
+                        completeWith(FaceScanOutcome.FALLBACK_TO_PIN)
+                    }
                     FaceScannerContent(
                         isEnroll = mode == MODE_ENROLL,
                         targetLabel = targetLabel,
+                        showFingerprintButton = mode == MODE_VERIFY && showFingerprint,
                         enrolledTemplates = enrolledTemplates,
                         executor = analysisExecutor,
+                        verifyTimeoutMs = VERIFY_TIMEOUT_MS,
                         onEnrolledSamples = { samples ->
                             if (finished.compareAndSet(false, true)) {
                                 lifecycleScope.launch {
                                     val encoded = CameraFaceUnlockEngine.encodeTemplates(samples)
                                     app.securityPrefsRepository.saveFaceTemplate(encoded)
-                                    val cb = FaceUnlockBridgeBus.onSuccess
-                                    FaceUnlockBridgeBus.clear()
-                                    cb?.invoke()
-                                    finishSilently()
+                                    deliverOutcomeAndFinish(FaceScanOutcome.VERIFIED)
                                 }
                             }
                         },
-                        onVerified = {
-                            if (finished.compareAndSet(false, true)) {
-                                val cb = FaceUnlockBridgeBus.onSuccess
-                                FaceUnlockBridgeBus.clear()
-                                cb?.invoke()
-                                finishSilently()
-                            }
-                        },
-                        onCancel = { dismissWithCancel() }
+                        onOutcome = { outcome -> completeWith(outcome) }
                     )
                 }
             }
@@ -190,21 +233,32 @@ class FaceUnlockBridgeActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        if (FaceUnlockBridgeBus.activeActivityRef?.get() === this) {
+            FaceUnlockBridgeBus.activeActivityRef = null
+        }
         super.onDestroy()
         analysisExecutor.shutdown()
     }
 
-    private fun dismissWithCancel() {
+    private fun completeWith(outcome: FaceScanOutcome) {
         if (finished.compareAndSet(false, true)) {
-            val cb = FaceUnlockBridgeBus.onDismissed
-            FaceUnlockBridgeBus.clear()
-            cb?.invoke()
-            finishSilently()
+            deliverOutcomeAndFinish(outcome)
         }
     }
 
+    private fun deliverOutcomeAndFinish(outcome: FaceScanOutcome) {
+        if (mySessionId == FaceUnlockBridgeBus.activeSessionId.get()) {
+            val cb = FaceUnlockBridgeBus.onOutcome
+            FaceUnlockBridgeBus.clear()
+            cb?.invoke(outcome)
+        }
+        finishSilently()
+    }
+
     private fun finishSilently() {
-        finish()
+        if (!isFinishing) {
+            finish()
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         } else {
@@ -218,15 +272,21 @@ class FaceUnlockBridgeActivity : FragmentActivity() {
 private fun FaceScannerContent(
     isEnroll: Boolean,
     targetLabel: String,
+    showFingerprintButton: Boolean,
     enrolledTemplates: List<FloatArray>,
     executor: java.util.concurrent.ExecutorService,
+    verifyTimeoutMs: Long,
     onEnrolledSamples: (List<FloatArray>) -> Unit,
-    onVerified: () -> Unit,
-    onCancel: () -> Unit
+    onOutcome: (FaceScanOutcome) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val notRecognizedText = stringResource(R.string.face_not_recognized)
+
     var progress by remember { mutableFloatStateOf(0f) }
+    var isMismatchError by remember { mutableStateOf(false) }
+    var cameraStarted by remember { mutableStateOf(false) }
+    var verified by remember { mutableStateOf(false) }
     var statusText by remember {
         mutableStateOf(
             if (isEnroll) "Center your face inside the ring" else "Looking for your face..."
@@ -236,6 +296,21 @@ private fun FaceScannerContent(
     val collectedSamples = remember { mutableListOf<FloatArray>() }
     var lastCaptureMs = remember { 0L }
     var matchStreak = remember { 0 }
+
+    // 2-second automatic fallback when face is not recognized during verification
+    LaunchedEffect(cameraStarted, isEnroll) {
+        if (!isEnroll && cameraStarted) {
+            delay(verifyTimeoutMs)
+            if (!verified) {
+                isMismatchError = true
+                statusText = notRecognizedText
+                delay(350L)
+                if (!verified) {
+                    onOutcome(FaceScanOutcome.FALLBACK_TO_PIN)
+                }
+            }
+        }
+    }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -265,11 +340,13 @@ private fun FaceScannerContent(
                 analysis.setAnalyzer(executor) { imageProxy ->
                     try {
                         val now = System.currentTimeMillis()
-                        if (now - lastCaptureMs < 220L) return@setAnalyzer
+                        if (now - lastCaptureMs < 180L) return@setAnalyzer
                         val sample = CameraFaceUnlockEngine.extractDescriptor(imageProxy)
                         if (sample == null) {
-                            mainExecutor.execute {
-                                statusText = "Keep your face centered in clear light"
+                            if (isEnroll) {
+                                mainExecutor.execute {
+                                    statusText = "Keep your face centered in clear light"
+                                }
                             }
                             return@setAnalyzer
                         }
@@ -279,6 +356,7 @@ private fun FaceScannerContent(
                             collectedSamples.add(sample.descriptor)
                             val count = collectedSamples.size
                             mainExecutor.execute {
+                                isMismatchError = false
                                 progress = (count / 5f).coerceIn(0f, 1f)
                                 statusText = when (count) {
                                     1, 2 -> "Hold steady ($count/5)..."
@@ -294,17 +372,22 @@ private fun FaceScannerContent(
                             if (CameraFaceUnlockEngine.isMatch(sample.descriptor, enrolledTemplates)) {
                                 matchStreak += 1
                                 mainExecutor.execute {
-                                    progress = (matchStreak / 2f).coerceIn(0.5f, 1f)
+                                    isMismatchError = false
+                                    progress = (matchStreak / 2f).coerceIn(0.55f, 1f)
                                     statusText = "Face recognized"
                                 }
                                 if (matchStreak >= 2) {
-                                    mainExecutor.execute { onVerified() }
+                                    mainExecutor.execute {
+                                        verified = true
+                                        onOutcome(FaceScanOutcome.VERIFIED)
+                                    }
                                 }
                             } else {
                                 matchStreak = 0
                                 mainExecutor.execute {
-                                    progress = 0.25f
-                                    statusText = "Face not matched · Use PIN or look closer"
+                                    isMismatchError = true
+                                    progress = 0.22f
+                                    statusText = "Face not matched"
                                 }
                             }
                         }
@@ -320,8 +403,9 @@ private fun FaceScannerContent(
                     preview,
                     analysis
                 )
+                cameraStarted = true
             }.onFailure {
-                mainExecutor.execute { onCancel() }
+                mainExecutor.execute { onOutcome(FaceScanOutcome.FALLBACK_TO_PIN) }
             }
         }, mainExecutor)
 
@@ -329,6 +413,8 @@ private fun FaceScannerContent(
             runCatching { boundProvider?.unbindAll() }
         }
     }
+
+    val ringColor = if (isMismatchError) Color(0xFFF87171) else Color(0xFF34D399)
 
     Box(
         modifier = Modifier
@@ -340,7 +426,7 @@ private fun FaceScannerContent(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 32.dp),
+                .padding(horizontal = 24.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -393,9 +479,9 @@ private fun FaceScannerContent(
                             style = stroke
                         )
                         drawArc(
-                            color = Color(0xFF34D399),
+                            color = ringColor,
                             startAngle = -90f,
-                            sweepAngle = (progress.coerceIn(0.06f, 1f)) * 360f,
+                            sweepAngle = (progress.coerceIn(0.08f, 1f)) * 360f,
                             useCenter = false,
                             style = stroke
                         )
@@ -405,24 +491,66 @@ private fun FaceScannerContent(
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color(0xFF34D399),
+                    color = ringColor,
                     textAlign = TextAlign.Center
                 )
             }
 
-            Button(
-                onClick = onCancel,
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF1A2230),
-                    contentColor = Color.White
-                ),
-                modifier = Modifier.height(50.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (isEnroll) "Cancel" else stringResource(R.string.face_use_pin),
-                    style = MaterialTheme.typography.labelLarge
-                )
+                if (showFingerprintButton) {
+                    Button(
+                        onClick = { onOutcome(FaceScanOutcome.SWITCH_TO_FINGERPRINT) },
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF132620),
+                            contentColor = Color(0xFF34D399)
+                        ),
+                        modifier = Modifier
+                            .height(50.dp)
+                            .testTag("face_use_fingerprint_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Fingerprint,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.face_use_fingerprint),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+
+                Button(
+                    onClick = { onOutcome(FaceScanOutcome.FALLBACK_TO_PIN) },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF1A2230),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .height(50.dp)
+                        .testTag("face_use_pin_button")
+                ) {
+                    if (!isEnroll) {
+                        Icon(
+                            imageVector = Icons.Rounded.Pin,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = if (isEnroll) "Cancel" else stringResource(R.string.face_use_pin),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
             }
         }
     }

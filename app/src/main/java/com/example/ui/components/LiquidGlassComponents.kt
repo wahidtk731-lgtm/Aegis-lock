@@ -89,18 +89,153 @@ fun LiquidGlassBackdrop(
 }
 
 /**
- * 100% opaque pitch-black privacy canvas used for the locked-app overlay so zero content
- * from the locked app ever bleeds through behind the Liquid Glass keypad.
+ * Renders the lock-screen background (Pitch Black by default, curated dark presets,
+ * or a custom gallery wallpaper with user-tuned dim scrim). Always 100% opaque.
  */
 @Composable
-fun LiquidGlassOverlayVeil(
+fun LockBackgroundSurface(
+    style: com.example.data.model.LockBackgroundStyle = com.example.data.model.LockBackgroundStyle.PITCH_BLACK,
+    dimAlpha: Float = 0.45f,
+    customWallpaper: androidx.compose.ui.graphics.ImageBitmap? = null,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+    ) {
+        when (style) {
+            com.example.data.model.LockBackgroundStyle.PITCH_BLACK -> Unit
+
+            com.example.data.model.LockBackgroundStyle.MIDNIGHT_OBSIDIAN -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF0A0F1A), Color(0xFF030509), Color(0xFF0D1422))
+                                )
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color(0x3894A3B8), Color.Transparent),
+                                    center = Offset(size.width * 0.5f, size.height * 0.22f),
+                                    radius = size.maxDimension * 0.55f
+                                ),
+                                radius = size.maxDimension * 0.55f,
+                                center = Offset(size.width * 0.5f, size.height * 0.22f)
+                            )
+                        }
+                )
+            }
+
+            com.example.data.model.LockBackgroundStyle.EMERALD_VAULT -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF020B08), Color(0xFF03070A), Color(0xFF04140E))
+                                )
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color(0x4510B981), Color.Transparent),
+                                    center = Offset(size.width * 0.25f, size.height * 0.18f),
+                                    radius = size.maxDimension * 0.52f
+                                ),
+                                radius = size.maxDimension * 0.52f,
+                                center = Offset(size.width * 0.25f, size.height * 0.18f)
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color(0x30059669), Color.Transparent),
+                                    center = Offset(size.width * 0.85f, size.height * 0.80f),
+                                    radius = size.maxDimension * 0.45f
+                                ),
+                                radius = size.maxDimension * 0.45f,
+                                center = Offset(size.width * 0.85f, size.height * 0.80f)
+                            )
+                        }
+                )
+            }
+
+            com.example.data.model.LockBackgroundStyle.DEEP_SAPPHIRE -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF040A18), Color(0xFF02040A), Color(0xFF07132B))
+                                )
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color(0x4838BDF8), Color.Transparent),
+                                    center = Offset(size.width * 0.78f, size.height * 0.18f),
+                                    radius = size.maxDimension * 0.50f
+                                ),
+                                radius = size.maxDimension * 0.50f,
+                                center = Offset(size.width * 0.78f, size.height * 0.18f)
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color(0x366366F1), Color.Transparent),
+                                    center = Offset(size.width * 0.20f, size.height * 0.82f),
+                                    radius = size.maxDimension * 0.48f
+                                ),
+                                radius = size.maxDimension * 0.48f,
+                                center = Offset(size.width * 0.20f, size.height * 0.82f)
+                            )
+                        }
+                )
+            }
+
+            com.example.data.model.LockBackgroundStyle.CUSTOM_IMAGE -> {
+                if (customWallpaper != null) {
+                    androidx.compose.foundation.Image(
+                        bitmap = customWallpaper,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
+
+        if (style != com.example.data.model.LockBackgroundStyle.PITCH_BLACK && dimAlpha > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = dimAlpha.coerceIn(0f, 0.85f)))
+            )
+        }
+
+        content()
+    }
+}
+
+/**
+ * 100% opaque privacy canvas used for the locked-app overlay (Pitch Black by default,
+ * or customized dark preset / gallery wallpaper).
+ */
+@Composable
+fun LiquidGlassOverlayVeil(
+    backgroundStyle: com.example.data.model.LockBackgroundStyle = com.example.data.model.LockBackgroundStyle.PITCH_BLACK,
+    backgroundDim: Float = 0.45f,
+    customWallpaper: androidx.compose.ui.graphics.ImageBitmap? = null,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    LockBackgroundSurface(
+        style = backgroundStyle,
+        dimAlpha = backgroundDim,
+        customWallpaper = customWallpaper,
+        modifier = modifier,
         content = content
     )
 }

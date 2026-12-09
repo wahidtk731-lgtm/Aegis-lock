@@ -11,6 +11,19 @@ enum class RelockMode(val storageKey: String) {
     }
 }
 
+enum class LockBackgroundStyle(val storageKey: String) {
+    PITCH_BLACK("PITCH_BLACK"),
+    MIDNIGHT_OBSIDIAN("MIDNIGHT_OBSIDIAN"),
+    EMERALD_VAULT("EMERALD_VAULT"),
+    DEEP_SAPPHIRE("DEEP_SAPPHIRE"),
+    CUSTOM_IMAGE("CUSTOM_IMAGE");
+
+    companion object {
+        fun fromKey(key: String?): LockBackgroundStyle =
+            entries.firstOrNull { it.storageKey == key } ?: PITCH_BLACK
+    }
+}
+
 data class InstalledAppInfo(
     val packageName: String,
     val label: String,
@@ -25,6 +38,8 @@ data class SecuritySettings(
     val biometricEnabled: Boolean = false,
     val cameraFaceEnabled: Boolean = false,
     val hasCameraFaceEnrolled: Boolean = false,
+    val lockBackgroundStyle: LockBackgroundStyle = LockBackgroundStyle.PITCH_BLACK,
+    val lockBackgroundDim: Float = 0.45f,
     val protectionEnabled: Boolean = true,
     val relockMode: RelockMode = RelockMode.IMMEDIATE,
     val relockTimerMinutes: Int = 5,

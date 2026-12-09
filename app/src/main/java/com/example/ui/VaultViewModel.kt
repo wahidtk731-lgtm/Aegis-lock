@@ -1,10 +1,13 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AegisLockApplication
 import com.example.data.model.InstalledAppInfo
+import com.example.data.model.LockBackgroundStyle
 import com.example.data.model.PermissionSnapshot
 import com.example.data.model.SecuritySettings
 import com.example.security.BiometricAuthHelper
@@ -72,9 +75,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as AegisLockApplication
     private val appLockRepo = app.appLockRepository
     private val securityPrefs = app.securityPrefsRepository
+    private val lockBackgroundManager = app.lockBackgroundManager
     private val pinManager = app.pinSecurityManager
     private val relockEngine = app.relockEngine
     val appsScanner = app.installedAppsScanner
+    val customWallpaper: StateFlow<ImageBitmap?> = lockBackgroundManager.customWallpaper
 
     private val _isInitialized = MutableStateFlow(false)
     private val _isVaultUnlocked = MutableStateFlow(false)
@@ -257,6 +262,42 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
     fun notifyCameraFaceEnrolled() {
         _snackbarMessage.value = "Camera Face Unlock ready"
+    }
+
+    suspend fun decodePreviewBackground(uri: Uri): ImageBitmap? {
+        val decoded = lockBackgroundManager.decodePreviewFromUri(uri)
+        if (decoded == null) {
+            _snackbarMessage.value = "Could not load selected image"
+        }
+        return decoded
+    }
+
+    suspend fun applyLockBackground(
+        style: LockBackgroundStyle,
+        dimAlpha: Float,
+        pendingPhotoUri: Uri?
+    ): Boolean {
+        if (style == LockBackgroundStyle.CUSTOM_IMAGE) {
+            if (pendingPhotoUri != null) {
+                val saved = lockBackgroundManager.saveWallpaperFromUri(pendingPhotoUri)
+                if (!saved) {
+                    _snackbarMessage.value = "Could not load selected image"
+                    return false
+                }
+            } else if (customWallpaper.value == null) {
+                _snackbarMessage.value = "Choose a photo first"
+                return false
+            }
+        }
+        securityPrefs.setLockBackground(style, dimAlpha)
+        _snackbarMessage.value = "Lock screen background updated"
+        return true
+    }
+
+    suspend fun resetLockBackgroundToBlack() {
+        lockBackgroundManager.clearSavedWallpaper()
+        securityPrefs.setLockBackground(LockBackgroundStyle.PITCH_BLACK, 0.45f)
+        _snackbarMessage.value = "Reset to Pitch Black background"
     }
 
     fun showMessage(message: String) {

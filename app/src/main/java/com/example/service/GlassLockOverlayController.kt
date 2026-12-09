@@ -50,14 +50,16 @@ import com.example.ui.components.PinVaultGateLayout
 import com.example.ui.components.SystemAppBadge
 import com.example.ui.components.rememberCooldownRemainingSeconds
 import com.example.ui.lock.BiometricBridgeActivity
+import com.example.ui.lock.FaceScanOutcome
 import com.example.ui.lock.FaceUnlockBridgeActivity
 import com.example.ui.theme.AegisLockTheme
 import kotlinx.coroutines.launch
 
 /**
- * Renders a 100% opaque pitch-black Pure Liquid Glass lock overlay (FLAG_SECURE)
- * directly on top of locked apps via TYPE_ACCESSIBILITY_OVERLAY — concealing 100% of
- * the locked app behind it and never opening Aegis Lock as a separate app in Recents.
+ * Renders a 100% opaque FLAG_SECURE Pure Liquid Glass lock overlay (Pitch Black by default,
+ * or user's customized dark preset / gallery wallpaper) directly over locked apps.
+ * Uses pre-cached settings on frame 0 and cancels any active biometric/face prompt the moment
+ * the user types a PIN digit or unlocks, preventing duplicate Fingerprint popups after PIN unlock.
  */
 class GlassLockOverlayController(
     private val serviceContext: Context,
@@ -77,7 +79,7 @@ class GlassLockOverlayController(
     val isShowing: Boolean
         get() = rootContainer != null
 
-    fun showOverlay(targetPackage: String) {
+    fun showOverlay(targetPackage: String, initialSettings: SecuritySettings) {
         if (activeTargetPackage == targetPackage && rootContainer != null) return
         dismissOverlay()
 
@@ -101,16 +103,17 @@ class GlassLockOverlayController(
         val composeView = ComposeView(serviceContext).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
-                // Force pitch-black obsidian Liquid Glass theme for 100% opaque lock privacy
                 AegisLockTheme(darkTheme = true) {
                     val settings by app.securityPrefsRepository.settings.collectAsStateWithLifecycle(
-                        initialValue = SecuritySettings()
+                        initialValue = initialSettings
                     )
+                    val customWallpaper by app.lockBackgroundManager.customWallpaper.collectAsStateWithLifecycle()
                     val scope = rememberCoroutineScope()
                     var pinInput by remember { mutableStateOf("") }
                     var errorText by remember { mutableStateOf<String?>(null) }
                     var isVerifying by remember { mutableStateOf(false) }
-                    var autoPromptTriggered by remember { mutableStateOf(false) }
+                    var pinInteractionStarted by remember { mutableStateOf(false) }
+                    var autoPromptConsumed by remember { mutableStateOf(false) }
 
                     val biometricReady = settings.biometricEnabled &&
                         BiometricAuthHelper.canAuthenticate(serviceContext)
@@ -123,12 +126,15 @@ class GlassLockOverlayController(
                     val cooldownSec = rememberCooldownRemainingSeconds(settings.lockoutUntilEpochMs)
 
                     fun unlockAndDismiss() {
+                        BiometricBridgeActivity.cancelActivePrompt()
+                        FaceUnlockBridgeActivity.cancelActiveScanner()
                         app.relockEngine.markUnlocked(targetPackage)
                         dismissOverlay()
                     }
 
                     fun triggerBiometrics() {
                         if (!biometricReady || cooldownSec > 0L) return
+                        FaceUnlockBridgeActivity.cancelActiveScanner()
                         BiometricBridgeActivity.launch(
                             context = serviceContext,
                             appLabel = appLabel,
@@ -141,27 +147,33 @@ class GlassLockOverlayController(
 
                     fun triggerCameraFace() {
                         if (!cameraFaceReady || cooldownSec > 0L) return
+                        BiometricBridgeActivity.cancelActivePrompt()
                         FaceUnlockBridgeActivity.launchVerify(
                             context = serviceContext,
                             appLabel = appLabel,
-                            onSuccess = {
-                                container.post { unlockAndDismiss() }
-                            },
-                            onDismissed = {}
+                            canUseFingerprint = biometricReady,
+                            onOutcome = { outcome ->
+                                container.post {
+                                    when (outcome) {
+                                        FaceScanOutcome.VERIFIED -> unlockAndDismiss()
+                                        FaceScanOutcome.SWITCH_TO_FINGERPRINT -> triggerBiometrics()
+                                        FaceScanOutcome.FALLBACK_TO_PIN -> {
+                                            autoPromptConsumed = true
+                                        }
+                                    }
+                                }
+                            }
                         )
                     }
 
-                    LaunchedEffect(biometricReady, cameraFaceReady, cooldownSec) {
-                        if (cooldownSec <= 0L && !autoPromptTriggered) {
+                    // Run initial biometric/face prompt strictly ONCE on frame 0 using pre-cached settings,
+                    // never re-firing after the user starts entering PIN or dismisses biometrics.
+                    LaunchedEffect(Unit) {
+                        if (!autoPromptConsumed && !pinInteractionStarted && cooldownSec <= 0L) {
+                            autoPromptConsumed = true
                             when {
-                                biometricReady -> {
-                                    autoPromptTriggered = true
-                                    triggerBiometrics()
-                                }
-                                cameraFaceReady -> {
-                                    autoPromptTriggered = true
-                                    triggerCameraFace()
-                                }
+                                biometricReady -> triggerBiometrics()
+                                cameraFaceReady -> triggerCameraFace()
                             }
                         }
                     }
@@ -169,6 +181,8 @@ class GlassLockOverlayController(
                     fun verifyCandidate(candidate: String) {
                         if (isVerifying) return
                         isVerifying = true
+                        BiometricBridgeActivity.cancelActivePrompt()
+                        FaceUnlockBridgeActivity.cancelActiveScanner()
                         scope.launch {
                             try {
                                 when (val res = app.pinSecurityManager.verifyPin(candidate)) {
@@ -199,6 +213,9 @@ class GlassLockOverlayController(
                         showBiometricButton = biometricReady,
                         showFaceUnlockButton = cameraFaceReady,
                         isOverlayMode = true,
+                        lockBackgroundStyle = settings.lockBackgroundStyle,
+                        lockBackgroundDim = settings.lockBackgroundDim,
+                        customWallpaper = customWallpaper,
                         headerContent = {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -218,6 +235,12 @@ class GlassLockOverlayController(
                         },
                         onDigitPress = { digit ->
                             if (isVerifying) return@PinVaultGateLayout
+                            if (!pinInteractionStarted) {
+                                pinInteractionStarted = true
+                                autoPromptConsumed = true
+                                BiometricBridgeActivity.cancelActivePrompt()
+                                FaceUnlockBridgeActivity.cancelActiveScanner()
+                            }
                             errorText = null
                             if (pinInput.length < settings.pinLength) {
                                 val updated = pinInput + digit
@@ -269,6 +292,8 @@ class GlassLockOverlayController(
     }
 
     fun dismissOverlay() {
+        BiometricBridgeActivity.cancelActivePrompt()
+        FaceUnlockBridgeActivity.cancelActiveScanner()
         val view = rootContainer
         rootContainer = null
         activeTargetPackage = null

@@ -65,6 +65,9 @@ fun PinVaultGateLayout(
     showBiometricButton: Boolean,
     showFaceUnlockButton: Boolean = false,
     isOverlayMode: Boolean = false,
+    lockBackgroundStyle: com.example.data.model.LockBackgroundStyle = com.example.data.model.LockBackgroundStyle.PITCH_BLACK,
+    lockBackgroundDim: Float = 0.45f,
+    customWallpaper: androidx.compose.ui.graphics.ImageBitmap? = null,
     confirmButtonLabel: String? = null,
     headerContent: @Composable (() -> Unit)? = null,
     extraBottomContent: @Composable (() -> Unit)? = null,
@@ -98,7 +101,12 @@ fun PinVaultGateLayout(
     }
 
     if (isOverlayMode) {
-        LiquidGlassOverlayVeil(modifier = modifier) {
+        LiquidGlassOverlayVeil(
+            backgroundStyle = lockBackgroundStyle,
+            backgroundDim = lockBackgroundDim,
+            customWallpaper = customWallpaper,
+            modifier = modifier
+        ) {
             contentBlock()
         }
     } else {

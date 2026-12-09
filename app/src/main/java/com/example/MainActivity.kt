@@ -10,6 +10,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -50,11 +51,19 @@ import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.PinSetupScreen
 import com.example.ui.components.PinVaultGateLayout
 import com.example.ui.components.rememberCooldownRemainingSeconds
+import com.example.ui.lock.FaceScanOutcome
 import com.example.ui.lock.FaceUnlockBridgeActivity
 import com.example.ui.screens.AppsScreen
+import com.example.ui.screens.LockBackgroundScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AegisLockTheme
 import kotlinx.coroutines.launch
+
+private enum class VaultSubScreen {
+    APPS,
+    SETTINGS,
+    LOCK_BACKGROUND
+}
 
 class MainActivity : FragmentActivity() {
 
@@ -154,6 +163,8 @@ private fun VaultSelfUnlockGate(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var isVerifying by remember { mutableStateOf(false) }
     var autoPrompted by remember { mutableStateOf(false) }
+    var pinInteractionStarted by remember { mutableStateOf(false) }
+    var activeBiometricPrompt by remember { mutableStateOf<BiometricPrompt?>(null) }
 
     val biometricReady = uiState.settings.biometricEnabled && uiState.biometricAvailable
     val cameraFaceReady = uiState.settings.cameraFaceEnabled &&
@@ -167,40 +178,62 @@ private fun VaultSelfUnlockGate(
     val usePinText = stringResource(R.string.biometric_use_pin)
     val vaultTitle = stringResource(R.string.unlock_vault_title)
 
+    fun cancelActivePrompts() {
+        runCatching { activeBiometricPrompt?.cancelAuthentication() }
+        activeBiometricPrompt = null
+        FaceUnlockBridgeActivity.cancelActiveScanner()
+    }
+
     fun launchBiometric() {
         if (!biometricReady || cooldownSec > 0L) return
-        BiometricAuthHelper.authenticate(
+        FaceUnlockBridgeActivity.cancelActiveScanner()
+        activeBiometricPrompt = BiometricAuthHelper.authenticate(
             activity = activity,
             title = promptTitle,
             subtitle = promptSub,
             negativeButtonText = usePinText,
-            onSuccess = onBiometricSuccess,
-            onFallbackToPin = {},
-            onError = { msg -> errorMsg = msg }
+            onSuccess = {
+                activeBiometricPrompt = null
+                onBiometricSuccess()
+            },
+            onFallbackToPin = {
+                activeBiometricPrompt = null
+            },
+            onError = { msg ->
+                activeBiometricPrompt = null
+                errorMsg = msg
+            }
         )
     }
 
     fun launchCameraFace() {
         if (!cameraFaceReady || cooldownSec > 0L) return
+        runCatching { activeBiometricPrompt?.cancelAuthentication() }
+        activeBiometricPrompt = null
         FaceUnlockBridgeActivity.launchVerify(
             context = context,
             appLabel = vaultTitle,
-            onSuccess = { activity.runOnUiThread { onBiometricSuccess() } },
-            onDismissed = {}
+            canUseFingerprint = biometricReady,
+            onOutcome = { outcome ->
+                activity.runOnUiThread {
+                    when (outcome) {
+                        FaceScanOutcome.VERIFIED -> onBiometricSuccess()
+                        FaceScanOutcome.SWITCH_TO_FINGERPRINT -> launchBiometric()
+                        FaceScanOutcome.FALLBACK_TO_PIN -> {
+                            autoPrompted = true
+                        }
+                    }
+                }
+            }
         )
     }
 
-    LaunchedEffect(biometricReady, cameraFaceReady, cooldownSec) {
-        if (cooldownSec <= 0L && !autoPrompted) {
+    LaunchedEffect(Unit) {
+        if (cooldownSec <= 0L && !autoPrompted && !pinInteractionStarted) {
+            autoPrompted = true
             when {
-                biometricReady -> {
-                    autoPrompted = true
-                    launchBiometric()
-                }
-                cameraFaceReady -> {
-                    autoPrompted = true
-                    launchCameraFace()
-                }
+                biometricReady -> launchBiometric()
+                cameraFaceReady -> launchCameraFace()
             }
         }
     }
@@ -208,10 +241,11 @@ private fun VaultSelfUnlockGate(
     fun submitCandidate(candidate: String) {
         if (isVerifying) return
         isVerifying = true
+        cancelActivePrompts()
         scope.launch {
             try {
                 when (val result = onVerifyPin(candidate)) {
-                    is PinVerifyResult.Success -> Unit
+                    is PinVerifyResult.Success -> cancelActivePrompts()
                     is PinVerifyResult.Invalid -> {
                         errorMsg = "Wrong PIN (${result.attemptsRemaining} tries left)"
                         pinInput = ""
@@ -240,6 +274,11 @@ private fun VaultSelfUnlockGate(
         isOverlayMode = false,
         onDigitPress = { digit ->
             if (isVerifying) return@PinVaultGateLayout
+            if (!pinInteractionStarted) {
+                pinInteractionStarted = true
+                autoPrompted = true
+                cancelActivePrompts()
+            }
             errorMsg = null
             if (pinInput.length < uiState.settings.pinLength) {
                 val updated = pinInput + digit
@@ -271,7 +310,8 @@ private fun AegisSingleScreenShell(
     viewModel: VaultViewModel
 ) {
     val context = LocalContext.current
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var currentScreen by rememberSaveable { mutableStateOf(VaultSubScreen.APPS) }
+    val savedWallpaper by viewModel.customWallpaper.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val cameraPermissionDeniedMsg = stringResource(R.string.face_camera_permission_needed)
 
@@ -306,8 +346,12 @@ private fun AegisSingleScreenShell(
         }
     }
 
-    BackHandler(enabled = showSettings) {
-        showSettings = false
+    BackHandler(enabled = currentScreen != VaultSubScreen.APPS) {
+        currentScreen = when (currentScreen) {
+            VaultSubScreen.LOCK_BACKGROUND -> VaultSubScreen.SETTINGS
+            VaultSubScreen.SETTINGS -> VaultSubScreen.APPS
+            VaultSubScreen.APPS -> VaultSubScreen.APPS
+        }
     }
 
     fun openAccessibilitySettings() {
@@ -320,66 +364,86 @@ private fun AegisSingleScreenShell(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
         ) { innerPadding ->
-            if (showSettings) {
-                SettingsScreen(
-                    uiState = uiState,
-                    onBack = { showSettings = false },
-                    onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                    onToggleUninstallProtection = { enable ->
-                        if (enable) {
-                            runCatching {
-                                deviceAdminLauncher.launch(
-                                    PermissionHelper.createEnableDeviceAdminIntent(context)
-                                )
+            when (currentScreen) {
+                VaultSubScreen.APPS -> {
+                    AppsScreen(
+                        uiState = uiState,
+                        scanner = viewModel.appsScanner,
+                        onSearchQueryChange = { viewModel.updateSearchQuery(it) },
+                        onSelectFilter = { viewModel.selectFilter(it) },
+                        onToggleAppLock = { app, locked -> viewModel.toggleAppLock(app, locked) },
+                        onOpenSettings = { currentScreen = VaultSubScreen.SETTINGS },
+                        onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                }
+
+                VaultSubScreen.SETTINGS -> {
+                    SettingsScreen(
+                        uiState = uiState,
+                        onBack = { currentScreen = VaultSubScreen.APPS },
+                        onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                        onToggleUninstallProtection = { enable ->
+                            if (enable) {
+                                runCatching {
+                                    deviceAdminLauncher.launch(
+                                        PermissionHelper.createEnableDeviceAdminIntent(context)
+                                    )
+                                }
+                            } else {
+                                viewModel.disableUninstallProtection()
                             }
-                        } else {
-                            viewModel.disableUninstallProtection()
-                        }
-                    },
-                    onToggleHideIcon = { hide -> viewModel.setLauncherIconHidden(hide) },
-                    onToggleBiometric = { viewModel.setBiometricEnabled(it) },
-                    onOpenSystemBiometricSettings = {
-                        runCatching {
-                            context.startActivity(BiometricAuthHelper.createEnrollIntent())
-                        }
-                    },
-                    onToggleCameraFace = { enabled ->
-                        if (enabled && ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.CAMERA
-                            ) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                        } else {
-                            viewModel.setCameraFaceEnabled(enabled)
-                        }
-                    },
-                    onEnrollCameraFace = {
-                        if (ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.CAMERA
-                            ) == PackageManager.PERMISSION_GRANTED
-                        ) {
-                            startFaceEnrollment()
-                        } else {
-                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                        }
-                    },
-                    onRemoveCameraFace = { viewModel.clearCameraFaceTemplate() },
-                    onChangePin = { current, newPin -> viewModel.changeMasterPin(current, newPin) },
-                    modifier = Modifier.padding(innerPadding)
-                )
-            } else {
-                AppsScreen(
-                    uiState = uiState,
-                    scanner = viewModel.appsScanner,
-                    onSearchQueryChange = { viewModel.updateSearchQuery(it) },
-                    onSelectFilter = { viewModel.selectFilter(it) },
-                    onToggleAppLock = { app, locked -> viewModel.toggleAppLock(app, locked) },
-                    onOpenSettings = { showSettings = true },
-                    onOpenAccessibilitySettings = { openAccessibilitySettings() },
-                    modifier = Modifier.padding(innerPadding)
-                )
+                        },
+                        onToggleHideIcon = { hide -> viewModel.setLauncherIconHidden(hide) },
+                        onToggleBiometric = { viewModel.setBiometricEnabled(it) },
+                        onOpenSystemBiometricSettings = {
+                            runCatching {
+                                context.startActivity(BiometricAuthHelper.createEnrollIntent())
+                            }
+                        },
+                        onToggleCameraFace = { enabled ->
+                            if (enabled && ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            } else {
+                                viewModel.setCameraFaceEnabled(enabled)
+                            }
+                        },
+                        onEnrollCameraFace = {
+                            if (ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                            ) {
+                                startFaceEnrollment()
+                            } else {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        onRemoveCameraFace = { viewModel.clearCameraFaceTemplate() },
+                        onOpenLockBackground = { currentScreen = VaultSubScreen.LOCK_BACKGROUND },
+                        onChangePin = { current, newPin -> viewModel.changeMasterPin(current, newPin) },
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                }
+
+                VaultSubScreen.LOCK_BACKGROUND -> {
+                    LockBackgroundScreen(
+                        currentStyle = uiState.settings.lockBackgroundStyle,
+                        currentDim = uiState.settings.lockBackgroundDim,
+                        savedWallpaper = savedWallpaper,
+                        onDecodePreviewUri = { uri -> viewModel.decodePreviewBackground(uri) },
+                        onApplyBackground = { style, dim, uri ->
+                            viewModel.applyLockBackground(style, dim, uri)
+                        },
+                        onResetToBlack = { viewModel.resetLockBackgroundToBlack() },
+                        onBack = { currentScreen = VaultSubScreen.SETTINGS },
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                }
             }
         }
     }

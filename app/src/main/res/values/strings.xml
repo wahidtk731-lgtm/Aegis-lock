@@ -3,7 +3,7 @@
     <string name="qs_tile_label">Aegis Lock</string>
 
     <!-- Accessibility & Device Admin System Descriptions -->
-    <string name="accessibility_service_description">Detects when a locked user or system app opens so Aegis Lock can cover it with a solid black lock screen and protect Recents previews without notifications. Screen content is never read.</string>
+    <string name="accessibility_service_description">Detects when a locked app opens or when the Recents (\"Close all\") screen appears so Aegis Lock can cover locked apps with a solid black privacy shield without notifications. User app content is never read.</string>
     <string name="device_admin_description">Prevents Aegis Lock from being uninstalled without your PIN.</string>
     <string name="device_admin_explanation">Enables Uninstall Protection so Aegis Lock cannot be removed without unlocking Settings with your PIN.</string>
 
@@ -64,19 +64,37 @@
     <string name="settings_biometric_enroll_prompt">Hardware ready · Tap to add fingerprint or face in Phone Settings</string>
     <string name="settings_biometric_unavailable">Biometric hardware unavailable on this device</string>
     <string name="settings_camera_face_title">Camera Face Unlock</string>
-    <string name="settings_camera_face_ready">Enrolled · Uses front camera when system face is unavailable</string>
+    <string name="settings_camera_face_ready">Enrolled · Uses front camera with 2s auto-fallback</string>
     <string name="settings_camera_face_off">Enrolled · Off</string>
     <string name="settings_camera_face_setup">Set up on-device front-camera face unlock</string>
     <string name="settings_camera_face_re_enroll">Re-enroll</string>
     <string name="settings_camera_face_remove">Remove Face</string>
+    <string name="settings_lock_bg_title">Lock Screen Background</string>
+    <string name="settings_lock_bg_pitch_black">Pitch Black (Default)</string>
+    <string name="settings_lock_bg_obsidian">Midnight Obsidian</string>
+    <string name="settings_lock_bg_emerald">Emerald Vault</string>
+    <string name="settings_lock_bg_sapphire">Deep Sapphire</string>
+    <string name="settings_lock_bg_custom">Custom Gallery Photo</string>
     <string name="settings_change_pin">Change PIN</string>
     <string name="settings_change_pin_desc">Update your 4 to 6 digit lock PIN</string>
+
+    <!-- Lock Screen Background Customizer -->
+    <string name="bg_picker_title">Lock Background</string>
+    <string name="bg_picker_preview_label">Live Preview</string>
+    <string name="bg_picker_choose_photo">Choose Photo</string>
+    <string name="bg_picker_dim_label">Background Dim</string>
+    <string name="bg_picker_reset_black">Reset to Black</string>
+    <string name="bg_picker_apply">Apply Background</string>
+    <string name="bg_picker_saved">Lock screen background updated</string>
+    <string name="bg_picker_load_error">Could not load selected image</string>
 
     <!-- Camera Face Unlock UI -->
     <string name="face_enroll_title">Set Up Face Unlock</string>
     <string name="face_enroll_subtitle">Look directly into the ring in good lighting. No photos are ever saved.</string>
     <string name="face_verify_title">Scanning Face</string>
     <string name="face_verify_subtitle">Hold steady to unlock</string>
+    <string name="face_not_recognized">Face not recognized · Switching to PIN</string>
+    <string name="face_use_fingerprint">Fingerprint</string>
     <string name="face_use_pin">Use PIN</string>
     <string name="face_camera_permission_needed">Camera permission is needed for front-camera Face Unlock.</string>
 </resources>
