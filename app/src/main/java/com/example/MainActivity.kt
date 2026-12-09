@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
@@ -42,11 +43,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AppStealthMode
 import com.example.security.BiometricAuthHelper
 import com.example.security.PinVerifyResult
 import com.example.system.PermissionHelper
 import com.example.ui.VaultUiState
 import com.example.ui.VaultViewModel
+import com.example.ui.components.CalculatorDisguiseScreen
 import com.example.ui.components.LiquidGlassBackdrop
 import com.example.ui.components.PinSetupScreen
 import com.example.ui.components.PinVaultGateLayout
@@ -68,12 +71,14 @@ private enum class VaultSubScreen {
 class MainActivity : FragmentActivity() {
 
     private val viewModel: VaultViewModel by viewModels()
+    private val launchedAsCalculator = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Conceal Aegis Lock's own preview in Recents and prevent screenshots
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        launchedAsCalculator.value = isCalculatorLaunchIntent(intent)
 
         setContent {
             AegisLockTheme {
@@ -93,10 +98,29 @@ class MainActivity : FragmentActivity() {
                 AegisLockRoot(
                     activity = this@MainActivity,
                     uiState = uiState,
-                    viewModel = viewModel
+                    viewModel = viewModel,
+                    preferCalculatorGate = launchedAsCalculator.value
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val fromCalc = isCalculatorLaunchIntent(intent)
+        launchedAsCalculator.value = fromCalc
+        if (fromCalc) {
+            viewModel.lockVaultSession()
+        }
+    }
+
+    private fun isCalculatorLaunchIntent(launchIntent: Intent?): Boolean {
+        val componentClass = launchIntent?.component?.className.orEmpty()
+        if (componentClass == PermissionHelper.CALCULATOR_ALIAS_CLASS) return true
+        val isLauncherMain = launchIntent?.action == Intent.ACTION_MAIN &&
+            launchIntent.hasCategory(Intent.CATEGORY_LAUNCHER)
+        return isLauncherMain && PermissionHelper.getStealthMode(this) == AppStealthMode.CALCULATOR
     }
 }
 
@@ -104,7 +128,8 @@ class MainActivity : FragmentActivity() {
 private fun AegisLockRoot(
     activity: FragmentActivity,
     uiState: VaultUiState,
-    viewModel: VaultViewModel
+    viewModel: VaultViewModel,
+    preferCalculatorGate: Boolean
 ) {
     val scope = rememberCoroutineScope()
 
@@ -129,6 +154,12 @@ private fun AegisLockRoot(
                     }
                 },
                 modifier = Modifier.safeDrawingPadding()
+            )
+        }
+
+        !uiState.isVaultUnlocked && preferCalculatorGate -> {
+            CalculatorDisguiseScreen(
+                onTryUnlockPin = { candidate -> viewModel.verifyCalculatorPin(candidate) }
             )
         }
 
@@ -383,6 +414,14 @@ private fun AegisSingleScreenShell(
                         uiState = uiState,
                         onBack = { currentScreen = VaultSubScreen.APPS },
                         onOpenAccessibilitySettings = { openAccessibilitySettings() },
+                        onSelectRecentsMode = { mode -> viewModel.setRecentsPrivacyMode(mode) },
+                        onOpenBatterySettings = {
+                            runCatching {
+                                context.startActivity(
+                                    PermissionHelper.createAppBatterySettingsIntent(context)
+                                )
+                            }
+                        },
                         onToggleUninstallProtection = { enable ->
                             if (enable) {
                                 runCatching {
@@ -394,7 +433,7 @@ private fun AegisSingleScreenShell(
                                 viewModel.disableUninstallProtection()
                             }
                         },
-                        onToggleHideIcon = { hide -> viewModel.setLauncherIconHidden(hide) },
+                        onSelectStealthMode = { mode -> viewModel.setStealthMode(mode) },
                         onToggleBiometric = { viewModel.setBiometricEnabled(it) },
                         onOpenSystemBiometricSettings = {
                             runCatching {

@@ -5,22 +5,28 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import com.example.R
+import com.example.data.model.AppStealthMode
 import com.example.data.model.PermissionSnapshot
 import com.example.security.AegisDeviceAdminReceiver
 import com.example.service.AppLockAccessibilityService
 
 object PermissionHelper {
 
-    private const val LAUNCHER_ALIAS_CLASS = "com.example.LauncherAlias"
+    const val LAUNCHER_ALIAS_CLASS = "com.example.LauncherAlias"
+    const val CALCULATOR_ALIAS_CLASS = "com.example.CalculatorLauncherAlias"
+    const val SYSTEM_UTILITY_ALIAS_CLASS = "com.example.SystemUtilityLauncherAlias"
 
     fun snapshot(context: Context): PermissionSnapshot {
         return PermissionSnapshot(
             isAccessibilityEnabled = isAccessibilityServiceEnabled(context),
             isDeviceAdminActive = isDeviceAdminActive(context),
-            isLauncherIconHidden = isLauncherIconHidden(context)
+            isBatteryUnrestricted = isBatteryOptimizationIgnored(context),
+            stealthMode = getStealthMode(context)
         )
     }
 
@@ -49,32 +55,84 @@ object PermissionHelper {
         return dpm.isAdminActive(admin)
     }
 
-    fun isLauncherIconHidden(context: Context): Boolean {
-        val alias = ComponentName(context, LAUNCHER_ALIAS_CLASS)
-        val state = runCatching {
-            context.packageManager.getComponentEnabledSetting(alias)
-        }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
-        return state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    fun isBatteryOptimizationIgnored(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
     }
 
-    fun setLauncherIconHidden(context: Context, hidden: Boolean) {
-        val alias = ComponentName(context, LAUNCHER_ALIAS_CLASS)
-        val newState = if (hidden) {
-            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    fun getStealthMode(context: Context): AppStealthMode {
+        val pm = context.packageManager
+        val calcState = getAliasState(pm, context, CALCULATOR_ALIAS_CLASS)
+        if (calcState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            return AppStealthMode.CALCULATOR
+        }
+        val sysState = getAliasState(pm, context, SYSTEM_UTILITY_ALIAS_CLASS)
+        if (sysState == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+            return AppStealthMode.SYSTEM_UTILITY
+        }
+        val normalState = getAliasState(pm, context, LAUNCHER_ALIAS_CLASS)
+        return if (normalState == PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+            AppStealthMode.HIDDEN
         } else {
+            AppStealthMode.NORMAL
+        }
+    }
+
+    /**
+     * Switches launcher identity atomically. Always enables the target alias FIRST before
+     * disabling previous aliases so Android 10+ never sees zero active launcher entries
+     * during a disguise swap (which would otherwise synthesize a fallback app icon).
+     */
+    fun setStealthMode(context: Context, mode: AppStealthMode) {
+        val pm = context.packageManager
+        val normal = ComponentName(context, LAUNCHER_ALIAS_CLASS)
+        val calc = ComponentName(context, CALCULATOR_ALIAS_CLASS)
+        val sysUtil = ComponentName(context, SYSTEM_UTILITY_ALIAS_CLASS)
+
+        val targetToEnable = when (mode) {
+            AppStealthMode.NORMAL -> normal
+            AppStealthMode.CALCULATOR -> calc
+            AppStealthMode.SYSTEM_UTILITY -> sysUtil
+            AppStealthMode.HIDDEN -> null
+        }
+
+        if (targetToEnable != null) {
+            setAliasEnabled(pm, targetToEnable, true)
+        }
+
+        listOf(normal, calc, sysUtil).forEach { component ->
+            if (component != targetToEnable) {
+                setAliasEnabled(pm, component, false)
+            }
+        }
+    }
+
+    private fun getAliasState(pm: PackageManager, context: Context, className: String): Int {
+        return runCatching {
+            pm.getComponentEnabledSetting(ComponentName(context, className))
+        }.getOrDefault(PackageManager.COMPONENT_ENABLED_STATE_DEFAULT)
+    }
+
+    private fun setAliasEnabled(pm: PackageManager, component: ComponentName, enabled: Boolean) {
+        val state = if (enabled) {
             PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         }
         runCatching {
-            context.packageManager.setComponentEnabledSetting(
-                alias,
-                newState,
-                PackageManager.DONT_KILL_APP
-            )
+            pm.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
         }
     }
 
     fun createAccessibilitySettingsIntent(): Intent {
         return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    fun createAppBatterySettingsIntent(context: Context): Intent {
+        return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }

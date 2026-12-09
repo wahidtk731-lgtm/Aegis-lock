@@ -39,12 +39,13 @@
 
         <activity
             android:name=".MainActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/app_name"
             android:launchMode="singleTop"
             android:theme="@style/Theme.AegisLock" />
 
-        <!-- Toggleable launcher icon alias so Aegis Lock can hide from the app drawer like a system utility -->
+        <!-- Default Aegis Lock launcher alias -->
         <activity-alias
             android:name=".LauncherAlias"
             android:enabled="true"
@@ -52,6 +53,36 @@
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name"
             android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Calculator stealth disguise alias (works cleanly on Android 10–16 without fallback icons) -->
+        <activity-alias
+            android:name=".CalculatorLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_disguise_calculator"
+            android:label="@string/disguise_calculator_name"
+            android:roundIcon="@drawable/ic_disguise_calculator"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- Neutral Device Services system-utility disguise alias -->
+        <activity-alias
+            android:name=".SystemUtilityLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/ic_disguise_system_utility"
+            android:label="@string/disguise_system_utility_name"
+            android:roundIcon="@drawable/ic_disguise_system_utility"
             android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

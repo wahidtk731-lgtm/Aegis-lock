@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,8 +23,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -51,7 +55,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.AppStealthMode
 import com.example.data.model.LockBackgroundStyle
+import com.example.data.model.RecentsPrivacyMode
 import com.example.security.BiometricCapability
 import com.example.ui.PinChangeResult
 import com.example.ui.VaultUiState
@@ -65,8 +71,10 @@ fun SettingsScreen(
     uiState: VaultUiState,
     onBack: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onSelectRecentsMode: (RecentsPrivacyMode) -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onToggleUninstallProtection: (Boolean) -> Unit,
-    onToggleHideIcon: (Boolean) -> Unit,
+    onSelectStealthMode: (AppStealthMode) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
     onOpenSystemBiometricSettings: () -> Unit,
     onToggleCameraFace: (Boolean) -> Unit,
@@ -78,7 +86,7 @@ fun SettingsScreen(
 ) {
     val glass = LocalLiquidGlass.current
     var showChangePinDialog by remember { mutableStateOf(false) }
-    var showHideIconDialog by remember { mutableStateOf(false) }
+    var showStealthDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -168,7 +176,77 @@ fun SettingsScreen(
 
                     GlassHairlineDivider()
 
-                    // 2. Uninstall Protection (Device Admin Guard)
+                    // 2. Recents Privacy Shield Mode (Full Shield default vs Per-Card Smart)
+                    val isFullRecents =
+                        uiState.settings.recentsPrivacyMode == RecentsPrivacyMode.FULL_SHIELD
+                    GlassSettingRow(
+                        icon = Icons.Rounded.Layers,
+                        title = stringResource(R.string.settings_recents_mode_title),
+                        subtitle = if (isFullRecents) {
+                            stringResource(R.string.settings_recents_mode_full)
+                        } else {
+                            stringResource(R.string.settings_recents_mode_per_card)
+                        },
+                        onClick = {
+                            onSelectRecentsMode(
+                                if (isFullRecents) RecentsPrivacyMode.PER_CARD
+                                else RecentsPrivacyMode.FULL_SHIELD
+                            )
+                        },
+                        testTag = "settings_recents_mode_row",
+                        trailing = {
+                            LiquidGlassSwitch(
+                                checked = isFullRecents,
+                                onCheckedChange = { useFull ->
+                                    onSelectRecentsMode(
+                                        if (useFull) RecentsPrivacyMode.FULL_SHIELD
+                                        else RecentsPrivacyMode.PER_CARD
+                                    )
+                                },
+                                modifier = Modifier.testTag("settings_recents_mode_switch")
+                            )
+                        }
+                    )
+
+                    GlassHairlineDivider()
+
+                    // 3. Background Protection (Unrestricted Battery Status)
+                    GlassSettingRow(
+                        icon = Icons.Rounded.BatteryChargingFull,
+                        title = stringResource(R.string.settings_battery_title),
+                        subtitle = if (uiState.isBatteryUnrestricted) {
+                            stringResource(R.string.settings_battery_unrestricted)
+                        } else {
+                            stringResource(R.string.settings_battery_restricted)
+                        },
+                        onClick = onOpenBatterySettings,
+                        testTag = "settings_battery_row",
+                        trailing = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (uiState.isBatteryUnrestricted) glass.statusActive
+                                            else glass.statusWarning
+                                        )
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    )
+
+                    GlassHairlineDivider()
+
+                    // 4. Uninstall Protection (Device Admin Guard)
                     GlassSettingRow(
                         icon = Icons.Rounded.AdminPanelSettings,
                         title = stringResource(R.string.settings_uninstall_title),
@@ -190,41 +268,44 @@ fun SettingsScreen(
 
                     GlassHairlineDivider()
 
-                    // 3. Hide App Icon (Stealth Launcher Alias)
+                    // 5. App Stealth & Disguise (Calculator / Device Services / Hide Icon / Normal)
+                    val stealthSubtitle = when (uiState.stealthMode) {
+                        AppStealthMode.NORMAL -> stringResource(R.string.settings_stealth_normal)
+                        AppStealthMode.CALCULATOR -> stringResource(R.string.settings_stealth_calculator)
+                        AppStealthMode.SYSTEM_UTILITY -> stringResource(R.string.settings_stealth_system)
+                        AppStealthMode.HIDDEN -> stringResource(R.string.settings_stealth_hidden)
+                    }
                     GlassSettingRow(
                         icon = Icons.Rounded.VisibilityOff,
-                        title = stringResource(R.string.settings_hide_icon_title),
-                        subtitle = if (uiState.isLauncherIconHidden) {
-                            stringResource(R.string.settings_hide_icon_on)
-                        } else {
-                            stringResource(R.string.settings_hide_icon_off)
-                        },
-                        onClick = {
-                            if (uiState.isLauncherIconHidden) {
-                                onToggleHideIcon(false)
-                            } else {
-                                showHideIconDialog = true
-                            }
-                        },
-                        testTag = "settings_hide_icon_row",
+                        title = stringResource(R.string.settings_stealth_title),
+                        subtitle = stealthSubtitle,
+                        onClick = { showStealthDialog = true },
+                        testTag = "settings_stealth_row",
                         trailing = {
-                            LiquidGlassSwitch(
-                                checked = uiState.isLauncherIconHidden,
-                                onCheckedChange = { hide ->
-                                    if (hide) {
-                                        showHideIconDialog = true
-                                    } else {
-                                        onToggleHideIcon(false)
-                                    }
-                                },
-                                modifier = Modifier.testTag("settings_hide_icon_switch")
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (uiState.stealthMode != AppStealthMode.NORMAL) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(glass.statusActive)
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     )
 
                     GlassHairlineDivider()
 
-                    // 4. Fingerprint & System Face (Samsung-fixed multi-tier detection)
+                    // 6. Fingerprint & System Face (Samsung-fixed multi-tier detection)
                     val bioCap = uiState.biometricCapability
                     GlassSettingRow(
                         icon = Icons.Rounded.Fingerprint,
@@ -274,7 +355,7 @@ fun SettingsScreen(
 
                     GlassHairlineDivider()
 
-                    // 5. Camera Face Unlock (On-device front-camera fallback)
+                    // 7. Camera Face Unlock (On-device front-camera fallback)
                     val faceEnrolled = uiState.settings.hasCameraFaceEnrolled
                     GlassSettingRow(
                         icon = Icons.Rounded.Face,
@@ -339,7 +420,7 @@ fun SettingsScreen(
 
                     GlassHairlineDivider()
 
-                    // 6. Lock Screen Background (Live Preview Customizer, Pitch Black Default)
+                    // 8. Lock Screen Background (Live Preview Customizer, Pitch Black Default)
                     val bgSubtitle = when (uiState.settings.lockBackgroundStyle) {
                         LockBackgroundStyle.PITCH_BLACK -> stringResource(R.string.settings_lock_bg_pitch_black)
                         LockBackgroundStyle.MIDNIGHT_OBSIDIAN -> stringResource(R.string.settings_lock_bg_obsidian)
@@ -364,7 +445,7 @@ fun SettingsScreen(
 
                     GlassHairlineDivider()
 
-                    // 7. Change PIN
+                    // 9. Change PIN
                     GlassSettingRow(
                         icon = Icons.Rounded.Password,
                         title = stringResource(R.string.settings_change_pin),
@@ -386,27 +467,13 @@ fun SettingsScreen(
         }
     }
 
-    if (showHideIconDialog) {
-        AlertDialog(
-            onDismissRequest = { showHideIconDialog = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text(stringResource(R.string.settings_hide_icon_dialog_title)) },
-            text = { Text(stringResource(R.string.settings_hide_icon_dialog_body)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showHideIconDialog = false
-                        onToggleHideIcon(true)
-                    },
-                    modifier = Modifier.testTag("confirm_hide_icon_button")
-                ) {
-                    Text(stringResource(R.string.settings_hide_icon_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showHideIconDialog = false }) {
-                    Text("Cancel")
-                }
+    if (showStealthDialog) {
+        StealthModeDialog(
+            currentMode = uiState.stealthMode,
+            onDismiss = { showStealthDialog = false },
+            onSelectMode = { mode ->
+                showStealthDialog = false
+                onSelectStealthMode(mode)
             }
         )
     }
@@ -416,6 +483,116 @@ fun SettingsScreen(
             onDismiss = { showChangePinDialog = false },
             onSubmit = onChangePin
         )
+    }
+}
+
+@Composable
+private fun StealthModeDialog(
+    currentMode: AppStealthMode,
+    onDismiss: () -> Unit,
+    onSelectMode: (AppStealthMode) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(stringResource(R.string.settings_stealth_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_stealth_dialog_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                StealthOptionCard(
+                    title = stringResource(R.string.settings_stealth_opt_calculator_title),
+                    desc = stringResource(R.string.settings_stealth_opt_calculator_desc),
+                    selected = currentMode == AppStealthMode.CALCULATOR,
+                    testTag = "stealth_option_calculator",
+                    onClick = { onSelectMode(AppStealthMode.CALCULATOR) }
+                )
+                StealthOptionCard(
+                    title = stringResource(R.string.settings_stealth_opt_system_title),
+                    desc = stringResource(R.string.settings_stealth_opt_system_desc),
+                    selected = currentMode == AppStealthMode.SYSTEM_UTILITY,
+                    testTag = "stealth_option_system",
+                    onClick = { onSelectMode(AppStealthMode.SYSTEM_UTILITY) }
+                )
+                StealthOptionCard(
+                    title = stringResource(R.string.settings_stealth_opt_hidden_title),
+                    desc = stringResource(R.string.settings_stealth_opt_hidden_desc),
+                    selected = currentMode == AppStealthMode.HIDDEN,
+                    testTag = "stealth_option_hidden",
+                    onClick = { onSelectMode(AppStealthMode.HIDDEN) }
+                )
+                StealthOptionCard(
+                    title = stringResource(R.string.settings_stealth_opt_normal_title),
+                    desc = stringResource(R.string.settings_stealth_opt_normal_desc),
+                    selected = currentMode == AppStealthMode.NORMAL,
+                    testTag = "stealth_option_normal",
+                    onClick = { onSelectMode(AppStealthMode.NORMAL) }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+private fun StealthOptionCard(
+    title: String,
+    desc: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outlineVariant
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            )
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (selected) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = "Selected",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 

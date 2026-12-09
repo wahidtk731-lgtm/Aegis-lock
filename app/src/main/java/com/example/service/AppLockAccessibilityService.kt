@@ -18,6 +18,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 import com.example.AegisLockApplication
+import com.example.data.model.RecentsPrivacyMode
 import com.example.data.model.SecuritySettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -345,33 +346,40 @@ class AppLockAccessibilityService : AccessibilityService() {
                 app.relockEngine.lockAllNow()
             }
 
-            val masksToShow = when {
-                probe.lockedCardRects.isNotEmpty() -> {
-                    lastMatchedLockedRects = probe.lockedCardRects
-                    lastLockedMatchMs = now
-                    probe.lockedCardRects
-                }
-                // Keep privacy cover briefly while cards glide across transient animation frames
-                lastMatchedLockedRects.isNotEmpty() &&
-                    (now - lastLockedMatchMs) <= MASK_RETENTION_GRACE_MS &&
-                    !probe.sawAnyLabeledCard -> {
-                    lastMatchedLockedRects
-                }
-                // Frame-0 pre-cover when zooming directly out of a locked app before labels settle
-                !probe.sawAnyLabeledCard && lastNonLauncherPackage in lockedPackages -> {
-                    val fallback = listOf(computeFallbackCenterCardRect(probe.closeAllTopPx))
-                    lastMatchedLockedRects = fallback
-                    lastLockedMatchMs = now
-                    fallback
-                }
-                else -> {
-                    // Only unlocked cards are currently visible in Recents
-                    lastMatchedLockedRects = emptyList()
-                    emptyList()
+            val masksToShow = if (currentSettings.recentsPrivacyMode == RecentsPrivacyMode.FULL_SHIELD) {
+                val fullShieldRect = computeFullRecentsShieldRect(probe.closeAllTopPx)
+                lastMatchedLockedRects = listOf(fullShieldRect)
+                lastLockedMatchMs = now
+                lastMatchedLockedRects
+            } else {
+                when {
+                    probe.lockedCardRects.isNotEmpty() -> {
+                        lastMatchedLockedRects = probe.lockedCardRects
+                        lastLockedMatchMs = now
+                        probe.lockedCardRects
+                    }
+                    // Keep privacy cover briefly while cards glide across transient animation frames
+                    lastMatchedLockedRects.isNotEmpty() &&
+                        (now - lastLockedMatchMs) <= MASK_RETENTION_GRACE_MS &&
+                        !probe.sawAnyLabeledCard -> {
+                        lastMatchedLockedRects
+                    }
+                    // Frame-0 pre-cover when zooming directly out of a locked app before labels settle
+                    !probe.sawAnyLabeledCard && lastNonLauncherPackage in lockedPackages -> {
+                        val fallback = listOf(computeFallbackCenterCardRect(probe.closeAllTopPx))
+                        lastMatchedLockedRects = fallback
+                        lastLockedMatchMs = now
+                        fallback
+                    }
+                    else -> {
+                        // Only unlocked cards are currently visible in Recents
+                        lastMatchedLockedRects = emptyList()
+                        emptyList()
+                    }
                 }
             }
 
-            if (scheduleSettle) {
+            if (scheduleSettle && currentSettings.recentsPrivacyMode == RecentsPrivacyMode.PER_CARD) {
                 scheduleRecentsSettleChecks()
             }
 
@@ -887,6 +895,20 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
         }
         return kept
+    }
+
+    private fun computeFullRecentsShieldRect(closeAllTopPx: Int?): Rect {
+        val (screenW, screenH) = resolveScreenSizePx()
+        val density = resources.displayMetrics.density
+        val sideMarginPx = (14f * density).toInt()
+        val topPx = (44f * density).toInt().coerceAtMost((screenH * 0.12f).toInt())
+        val gapPx = (12f * density).toInt()
+        val bottomPx = if (closeAllTopPx != null && closeAllTopPx > (screenH * 0.45f).toInt()) {
+            (closeAllTopPx - gapPx).coerceAtMost((screenH * 0.80f).toInt())
+        } else {
+            (screenH * 0.77f).toInt()
+        }
+        return Rect(sideMarginPx, topPx, (screenW - sideMarginPx).coerceAtLeast(sideMarginPx + 100), bottomPx)
     }
 
     private fun computeFallbackCenterCardRect(closeAllTopPx: Int?): Rect {

@@ -44,19 +44,36 @@
     <string name="guard_setup_action">Enable Now</string>
 
     <!-- Settings Screen -->
+    <string name="disguise_calculator_name">Calculator</string>
+    <string name="disguise_system_utility_name">Device Services</string>
     <string name="settings_title">Settings</string>
     <string name="settings_guard_title">App Lock Guard</string>
     <string name="settings_guard_on">Active · Zero notification &amp; Recents shield</string>
     <string name="settings_guard_off">Off · Tap to enable in Accessibility</string>
+    <string name="settings_recents_mode_title">Recents Privacy Shield</string>
+    <string name="settings_recents_mode_full">Full Shield · Always covers Close apps cards when any app is locked</string>
+    <string name="settings_recents_mode_per_card">Per-Card Smart · Masks only matched locked cards</string>
+    <string name="settings_battery_title">Background Protection</string>
+    <string name="settings_battery_unrestricted">Unrestricted · Protected from system sleep</string>
+    <string name="settings_battery_restricted">Tap to set Battery → Unrestricted so lock never stops</string>
     <string name="settings_uninstall_title">Uninstall Protection</string>
     <string name="settings_uninstall_on">Protected · Blocks uninstall &amp; guards Settings</string>
     <string name="settings_uninstall_off">Prevent uninstalling Aegis Lock without your PIN</string>
-    <string name="settings_hide_icon_title">Hide App Icon</string>
-    <string name="settings_hide_icon_on">Hidden from app drawer · Reopen via Quick Settings or Accessibility</string>
-    <string name="settings_hide_icon_off">Remove icon from home screen &amp; app drawer like a system app</string>
-    <string name="settings_hide_icon_dialog_title">Hide Aegis Lock Icon?</string>
-    <string name="settings_hide_icon_dialog_body">Aegis Lock will be removed from your app drawer.\n\nTo open Aegis Lock anytime:\n• Pull down Quick Settings and tap the Aegis Lock tile\n• Or go to Phone Settings → Accessibility → Installed apps → Aegis Lock → Settings</string>
-    <string name="settings_hide_icon_confirm">Hide Icon</string>
+    <string name="settings_stealth_title">App Stealth &amp; Disguise</string>
+    <string name="settings_stealth_normal">Normal · Shown as Aegis Lock (hidden from Close apps)</string>
+    <string name="settings_stealth_calculator">Calculator Disguise · Type PIN + = to open vault</string>
+    <string name="settings_stealth_system">Device Services · Blends in like a system utility</string>
+    <string name="settings_stealth_hidden">Icon Hidden · Reopen via Quick Settings or Accessibility</string>
+    <string name="settings_stealth_dialog_title">App Stealth &amp; Disguise</string>
+    <string name="settings_stealth_dialog_note">Aegis Lock is always hidden from Close apps. Because Android 10+ may recreate a fallback icon when all icons are disabled on non-root phones, Calculator or Device Services disguise gives the cleanest stealth.</string>
+    <string name="settings_stealth_opt_calculator_title">Calculator (Recommended)</string>
+    <string name="settings_stealth_opt_calculator_desc">Shows a working Calculator. Type your PIN and tap = to unlock.</string>
+    <string name="settings_stealth_opt_system_title">Device Services</string>
+    <string name="settings_stealth_opt_system_desc">Disguises icon &amp; name as a neutral system utility.</string>
+    <string name="settings_stealth_opt_hidden_title">Hide Icon Completely</string>
+    <string name="settings_stealth_opt_hidden_desc">Removes launcher icon. Reopen via Quick Settings tile or Accessibility.</string>
+    <string name="settings_stealth_opt_normal_title">Normal (Aegis Lock)</string>
+    <string name="settings_stealth_opt_normal_desc">Restore standard Aegis Lock icon in app drawer.</string>
     <string name="settings_biometric_title">Fingerprint &amp; System Face</string>
     <string name="settings_biometric_desc">Use device fingerprint or system face unlock</string>
     <string name="settings_biometric_enroll_prompt">Hardware ready · Tap to add fingerprint or face in Phone Settings</string>

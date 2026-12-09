@@ -6,9 +6,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.AegisLockApplication
+import com.example.data.model.AppStealthMode
 import com.example.data.model.InstalledAppInfo
 import com.example.data.model.LockBackgroundStyle
 import com.example.data.model.PermissionSnapshot
+import com.example.data.model.RecentsPrivacyMode
 import com.example.data.model.SecuritySettings
 import com.example.security.BiometricAuthHelper
 import com.example.security.BiometricCapability
@@ -65,6 +67,12 @@ data class VaultUiState(
 
     val isUninstallProtected: Boolean
         get() = permissions.isDeviceAdminActive
+
+    val isBatteryUnrestricted: Boolean
+        get() = permissions.isBatteryUnrestricted
+
+    val stealthMode: AppStealthMode
+        get() = permissions.stealthMode
 
     val isLauncherIconHidden: Boolean
         get() = permissions.isLauncherIconHidden
@@ -188,8 +196,20 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         return result
     }
 
+    suspend fun verifyCalculatorPin(pin: String): Boolean {
+        val matched = pinManager.verifyPinSilently(pin)
+        if (matched) {
+            _isVaultUnlocked.value = true
+        }
+        return matched
+    }
+
     fun unlockVaultWithBiometric() {
         _isVaultUnlocked.value = true
+    }
+
+    fun lockVaultSession() {
+        _isVaultUnlocked.value = false
     }
 
     suspend fun changeMasterPin(currentPin: String, newPin: String): PinChangeResult {
@@ -217,13 +237,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         _snackbarMessage.value = "Uninstall protection turned off"
     }
 
-    fun setLauncherIconHidden(hidden: Boolean) {
-        PermissionHelper.setLauncherIconHidden(app, hidden)
+    fun setStealthMode(mode: AppStealthMode) {
+        PermissionHelper.setStealthMode(app, mode)
         _permissions.value = PermissionHelper.snapshot(app)
-        _snackbarMessage.value = if (hidden) {
-            "App icon hidden · Reopen via Quick Settings tile or Accessibility"
-        } else {
-            "App icon restored to app drawer"
+        _snackbarMessage.value = when (mode) {
+            AppStealthMode.NORMAL -> "Restored normal Aegis Lock icon"
+            AppStealthMode.CALCULATOR -> "Disguised as Calculator · Enter PIN + = to open"
+            AppStealthMode.SYSTEM_UTILITY -> "Disguised as Device Services"
+            AppStealthMode.HIDDEN -> "Icon hidden · Reopen via Quick Settings or Accessibility"
+        }
+    }
+
+    fun setRecentsPrivacyMode(mode: RecentsPrivacyMode) {
+        viewModelScope.launch {
+            securityPrefs.setRecentsPrivacyMode(mode)
+            _snackbarMessage.value = when (mode) {
+                RecentsPrivacyMode.FULL_SHIELD -> "Full Recents Privacy Shield enabled"
+                RecentsPrivacyMode.PER_CARD -> "Per-Card Smart Recents mode enabled"
+            }
         }
     }
 

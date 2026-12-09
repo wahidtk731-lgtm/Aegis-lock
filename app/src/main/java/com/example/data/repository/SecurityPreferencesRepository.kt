@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.LockBackgroundStyle
+import com.example.data.model.RecentsPrivacyMode
 import com.example.data.model.RelockMode
 import com.example.data.model.SecuritySettings
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +41,7 @@ class SecurityPreferencesRepository(private val context: Context) {
         val CAMERA_FACE_TEMPLATE = stringPreferencesKey("camera_face_template")
         val LOCK_BG_STYLE = stringPreferencesKey("lock_bg_style")
         val LOCK_BG_DIM = floatPreferencesKey("lock_bg_dim")
+        val RECENTS_PRIVACY_MODE = stringPreferencesKey("recents_privacy_mode")
         val PROTECTION_ENABLED = booleanPreferencesKey("protection_enabled")
         val FAILED_ATTEMPTS = intPreferencesKey("failed_attempts")
         val LOCKOUT_UNTIL_MS = longPreferencesKey("lockout_until_ms")
@@ -73,6 +75,7 @@ class SecurityPreferencesRepository(private val context: Context) {
             hasCameraFaceEnrolled = !faceTemplate.isNullOrBlank(),
             lockBackgroundStyle = LockBackgroundStyle.fromKey(prefs[Keys.LOCK_BG_STYLE]),
             lockBackgroundDim = (prefs[Keys.LOCK_BG_DIM] ?: 0.45f).coerceIn(0f, 0.85f),
+            recentsPrivacyMode = RecentsPrivacyMode.fromKey(prefs[Keys.RECENTS_PRIVACY_MODE]),
             protectionEnabled = prefs[Keys.PROTECTION_ENABLED] ?: false,
             relockMode = RelockMode.IMMEDIATE,
             relockTimerMinutes = 5,
@@ -130,6 +133,12 @@ class SecurityPreferencesRepository(private val context: Context) {
         context.aegisSecurityDataStore.edit { prefs ->
             prefs[Keys.LOCK_BG_STYLE] = style.storageKey
             prefs[Keys.LOCK_BG_DIM] = dimAlpha.coerceIn(0f, 0.85f)
+        }
+    }
+
+    suspend fun setRecentsPrivacyMode(mode: RecentsPrivacyMode) {
+        context.aegisSecurityDataStore.edit { prefs ->
+            prefs[Keys.RECENTS_PRIVACY_MODE] = mode.storageKey
         }
     }
 

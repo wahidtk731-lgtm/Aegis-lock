@@ -97,6 +97,23 @@ class PinSecurityManager(
         }
     }
 
+    /**
+     * Checks a PIN candidate against the stored PBKDF2 hash without mutating failure counters,
+     * used by the working Calculator stealth screen so normal calculator numbers never trigger lockouts.
+     */
+    suspend fun verifyPinSilently(pin: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isValidPinFormat(pin)) return false
+        val currentSettings = prefsRepo.settings.first()
+        if (currentSettings.lockoutUntilEpochMs > nowMs) return false
+        val stored = prefsRepo.getStoredPinCredential() ?: return false
+        return withContext(Dispatchers.Default) {
+            val salt = Base64.decode(stored.saltBase64, Base64.NO_WRAP)
+            val expectedHash = Base64.decode(stored.hashBase64, Base64.NO_WRAP)
+            val candidateHash = deriveKey(pin, salt, stored.iterations)
+            MessageDigest.isEqual(expectedHash, candidateHash)
+        }
+    }
+
     private fun deriveKey(pin: String, salt: ByteArray, iterations: Int): ByteArray {
         val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, KEY_LENGTH_BITS)
         return try {
