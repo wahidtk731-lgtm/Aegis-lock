@@ -106,6 +106,38 @@ class InstalledAppsScanner(private val context: Context) {
         }.getOrDefault(packageName)
     }
 
+    /**
+     * Collects all user-facing display labels for a package (both ApplicationInfo label and
+     * launcher activity labels) because OEM Recents switchers such as Samsung One UI often
+     * display the launcher activity label (e.g. "Phone", "My Files", "Gallery") on task cards.
+     */
+    fun getAllLabelsForPackageSync(packageName: String): Set<String> {
+        val pm = context.packageManager
+        val labels = LinkedHashSet<String>()
+
+        runCatching {
+            val info = pm.getApplicationInfo(packageName, 0)
+            val appLabel = pm.getApplicationLabel(info).toString().trim()
+            if (appLabel.length >= 2 && appLabel != packageName) {
+                labels.add(appLabel.lowercase())
+            }
+        }
+
+        runCatching {
+            val launcherIntent = Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(packageName)
+            pm.queryIntentActivities(launcherIntent, 0).forEach { resolveInfo ->
+                val activityLabel = resolveInfo.loadLabel(pm).toString().trim()
+                if (activityLabel.length >= 2 && activityLabel != packageName) {
+                    labels.add(activityLabel.lowercase())
+                }
+            }
+        }
+
+        return labels
+    }
+
     fun isSystemPackageSync(packageName: String): Boolean {
         return runCatching {
             val info = context.packageManager.getApplicationInfo(packageName, 0)
