@@ -32,14 +32,14 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Zero-notification, zero-polling, event-driven app lock & per-card Recents privacy guard.
+ * Zero-notification, event-driven app lock & live-tracking per-card Recents privacy guard.
  *  1) Attaches a 100% opaque lock overlay directly over locked apps.
- *  2) Detects Samsung One UI & Android Recents ("Close all") strictly on Launcher / SystemUI
- *     windows in a single bounded pass, matching locked apps bidirectionally (both top-down
- *     from TaskView containers and bottom-up from header/icon siblings) including side-peeking
- *     cards when Recents is opened from an unlocked app.
- *  3) Masks ONLY locked app cards with hardware-accelerated pitch-black "Privacy" cards while
- *     keeping unlocked apps 100% visible and "Close all" unobstructed.
+ *  2) Strictly blocks Notification Panel / Quick Settings / SystemUI overlays from ever
+ *     triggering the Recents privacy box.
+ *  3) Jumps straight to the Home Launcher's RecentsView / overview_panel (skipping hidden
+ *     Home screen Workspace icons), matches ONLY locked app cards bidirectionally, and runs
+ *     a lightweight 32ms frame tracker strictly while Close apps is open so each pitch-black
+ *     "Privacy" card glides smoothly with its locked app card as you swipe.
  */
 class AppLockAccessibilityService : AccessibilityService() {
 
@@ -47,15 +47,33 @@ class AppLockAccessibilityService : AccessibilityService() {
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
 
+        private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+
+        // Strictly Home Launchers (NEVER com.android.systemui on Android 10+ — SystemUI hosts
+        // the Notification Panel / Quick Settings shade which has a "Clear all" button!)
         private val KNOWN_LAUNCHER_PACKAGES = setOf(
             "com.sec.android.app.launcher",
-            "com.android.systemui",
             "com.google.android.apps.nexuslauncher",
             "com.android.launcher3",
             "com.miui.home",
             "com.oppo.launcher",
             "com.oneplus.launcher",
             "com.huawei.android.launcher"
+        )
+
+        private val SYSTEM_UI_SHADE_KEYWORDS = listOf(
+            "notification",
+            "shade",
+            "quick settings",
+            "quick_settings",
+            "qs_panel",
+            "status_bar",
+            "statusbar",
+            "keyguard",
+            "volume",
+            "control center",
+            "control_center",
+            "power"
         )
 
         private val RECENTS_CLASS_KEYWORDS = listOf(
@@ -68,16 +86,15 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         private val RECENTS_TEXT_KEYWORDS = listOf(
             "close all",
-            "clear all",
             "recent apps",
             "recents",
             "overview"
         )
 
         private val RECENTS_VIEW_ID_TOKENS = listOf(
-            "clear_all",
             "close_all",
             "sec_clear_all",
+            "clear_all",
             "overview_panel",
             "recents_view",
             "task_view",
@@ -90,6 +107,18 @@ class AppLockAccessibilityService : AccessibilityService() {
             "clear_all",
             "close_all",
             "sec_clear_all"
+        )
+
+        private val DIRECT_RECENTS_CONTAINER_SUFFIXES = listOf(
+            ":id/overview_panel",
+            ":id/recents_view"
+        )
+
+        private val DIRECT_CLOSE_ALL_SUFFIXES = listOf(
+            ":id/clear_all",
+            ":id/clear_all_button",
+            ":id/sec_clear_all",
+            ":id/close_all"
         )
 
         private val TASK_CARD_ID_TOKENS = listOf(
@@ -111,16 +140,16 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         private const val CONTENT_PROBE_THROTTLE_MS = 16L
         private const val SCROLL_PROBE_THROTTLE_MS = 12L
-        private const val RECENTS_DISMISS_GRACE_MS = 240L
-        private const val MASK_RETENTION_GRACE_MS = 240L
-        private const val SETTLE_PROBE_FIRST_MS = 65L
-        private const val SETTLE_PROBE_SECOND_MS = 150L
-        private const val MAX_TREE_NODES_INSPECTED = 220
+        private const val LIVE_TRACKER_INTERVAL_MS = 32L
+        private const val RECENTS_DISMISS_GRACE_MS = 180L
+        private const val MASK_GLIDE_RETENTION_MS = 110L
+        private const val MAX_TREE_NODES_INSPECTED = 180
         private const val MAX_TREE_DEPTH = 10
     }
 
     private data class RecentsProbeResult(
         val isRecentsVisible: Boolean,
+        val isSystemShadeBlocking: Boolean = false,
         val lockedCardRects: List<Rect> = emptyList(),
         val sawAnyLabeledCard: Boolean = false,
         val closeAllTopPx: Int? = null
@@ -144,7 +173,7 @@ class AppLockAccessibilityService : AccessibilityService() {
     private var ignoredInputMethods: Set<String> = emptySet()
 
     @Volatile
-    private var launcherAndSystemPackages: Set<String> = KNOWN_LAUNCHER_PACKAGES
+    private var launcherPackages: Set<String> = KNOWN_LAUNCHER_PACKAGES
 
     @Volatile
     private var lastContentProbeMs: Long = 0L
@@ -162,16 +191,29 @@ class AppLockAccessibilityService : AccessibilityService() {
     private var lastMatchedLockedRects: List<Rect> = emptyList()
 
     @Volatile
-    private var lastNonLauncherPackage: String? = null
-
-    @Volatile
     private var isRecentsSessionActive: Boolean = false
 
-    private val settleProbeRunnable = Runnable {
-        if (!isRecentsSessionActive || lockedPackages.isEmpty() || !currentSettings.hasPin) {
-            return@Runnable
+    @Volatile
+    private var isLiveTrackerScheduled: Boolean = false
+
+    /**
+     * Lightweight frame tracker that runs STRICTLY while Close apps (Recents) is visibly open.
+     * Android Quickstep / Samsung One UI animates horizontal card swipes via translationX without
+     * firing Accessibility scroll events on every frame; this keeps locked "Privacy" cards
+     * gliding smoothly with the finger and stops immediately the instant Recents closes.
+     */
+    private val liveRecentsTrackerRunnable = object : Runnable {
+        override fun run() {
+            isLiveTrackerScheduled = false
+            if (!isRecentsSessionActive || lockedPackages.isEmpty() || !currentSettings.hasPin) {
+                return
+            }
+            val stillInRecents = evaluateRecentsState(event = null)
+            if (stillInRecents && isRecentsSessionActive) {
+                isLiveTrackerScheduled = true
+                mainHandler.postDelayed(this, LIVE_TRACKER_INTERVAL_MS)
+            }
         }
-        evaluateRecentsState(event = null, scheduleSettle = false)
     }
 
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -179,7 +221,7 @@ class AppLockAccessibilityService : AccessibilityService() {
             if (intent?.action == Intent.ACTION_SCREEN_OFF) {
                 val app = application as AegisLockApplication
                 app.relockEngine.onScreenOff(currentSettings.relockMode)
-                resetRecentsSession()
+                stopRecentsSession()
                 mainHandler.post {
                     overlayController?.dismissOverlay()
                     recentsCoverController?.dismissCover()
@@ -205,7 +247,7 @@ class AppLockAccessibilityService : AccessibilityService() {
             imm?.enabledInputMethodList?.map { it.packageName }?.toSet().orEmpty()
         }.getOrDefault(emptySet())
 
-        launcherAndSystemPackages = resolveLauncherPackages()
+        launcherPackages = resolveLauncherPackages()
 
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
         ContextCompat.registerReceiver(
@@ -247,11 +289,24 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         val pkg = event.packageName?.toString().orEmpty()
 
-        // Fast-path: NEVER inspect content/scroll events for user or system apps (Launcher/SystemUI only)
+        // Notification Shade / Quick Settings / Volume / Lockscreen guard:
+        // SystemUI events MUST NEVER trigger the Recents privacy box, and pulling down
+        // the notification panel immediately dismisses any active Recents privacy cover.
+        if (pkg == SYSTEM_UI_PACKAGE) {
+            if (isEventFromNotificationOrSystemShade(event) || isSystemShadeWindowVisible()) {
+                if (isRecentsSessionActive || recentsCoverController?.isShowing == true) {
+                    stopRecentsSession()
+                    recentsCoverController?.dismissCover()
+                }
+            }
+            return
+        }
+
+        // Fast-path: NEVER inspect content/scroll events for user or system apps (Launcher only)
         if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
             type == AccessibilityEvent.TYPE_VIEW_SCROLLED
         ) {
-            if (pkg !in launcherAndSystemPackages || lockedPackages.isEmpty()) return
+            if (pkg !in launcherPackages || lockedPackages.isEmpty()) return
             val now = SystemClock.elapsedRealtime()
             if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
                 if (now - lastScrollProbeMs < SCROLL_PROBE_THROTTLE_MS) return
@@ -260,7 +315,7 @@ class AppLockAccessibilityService : AccessibilityService() {
                 if (now - lastContentProbeMs < CONTENT_PROBE_THROTTLE_MS) return
                 lastContentProbeMs = now
             }
-            evaluateRecentsState(event = event, scheduleSettle = true)
+            evaluateRecentsState(event = event)
             return
         }
 
@@ -269,12 +324,12 @@ class AppLockAccessibilityService : AccessibilityService() {
             return
         }
 
-        // Window list changed or Launcher/SystemUI window state changed -> check Recents ("Close all")
-        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || pkg in launcherAndSystemPackages) {
-            val handledRecents = evaluateRecentsState(event = event, scheduleSettle = true)
+        // Window list changed or Launcher window state changed -> check Recents ("Close all")
+        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || pkg in launcherPackages) {
+            val handledRecents = evaluateRecentsState(event = event)
             if (handledRecents) return
 
-            if (pkg == "com.android.systemui" || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
                 return
             }
         }
@@ -282,11 +337,10 @@ class AppLockAccessibilityService : AccessibilityService() {
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || pkg.isEmpty()) return
 
         // User switched into a real non-launcher app -> immediately dismiss any Recents card masks
-        if (pkg !in launcherAndSystemPackages) {
-            lastNonLauncherPackage = pkg
+        if (pkg !in launcherPackages) {
             if (isRecentsSessionActive || recentsCoverController?.isShowing == true) {
-                resetRecentsSession()
-                mainHandler.post { recentsCoverController?.dismissCover() }
+                stopRecentsSession()
+                recentsCoverController?.dismissCover()
             }
         }
 
@@ -318,23 +372,29 @@ class AppLockAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Checks strictly Launcher / SystemUI windows for Recents ("Close all") in a single pass
-     * and updates hardware-accelerated per-card "Privacy" masks with zero blank lag.
+     * Checks strictly Launcher windows for Recents ("Close all") while rejecting SystemUI
+     * Notification Shade / Quick Settings overlays, then updates live per-card "Privacy" masks.
      */
-    private fun evaluateRecentsState(
-        event: AccessibilityEvent?,
-        scheduleSettle: Boolean
-    ): Boolean {
+    private fun evaluateRecentsState(event: AccessibilityEvent?): Boolean {
         if (lockedPackages.isEmpty()) {
             if (isRecentsSessionActive || recentsCoverController?.isShowing == true) {
-                resetRecentsSession()
-                mainHandler.post { recentsCoverController?.dismissCover() }
+                stopRecentsSession()
+                recentsCoverController?.dismissCover()
             }
             return false
         }
 
         val probe = probeRecentsState(event)
         val now = SystemClock.elapsedRealtime()
+
+        // Hard block: if Notification Panel / Quick Settings shade is open, immediately hide cover
+        if (probe.isSystemShadeBlocking) {
+            if (isRecentsSessionActive || recentsCoverController?.isShowing == true) {
+                stopRecentsSession()
+                recentsCoverController?.dismissCover()
+            }
+            return false
+        }
 
         if (probe.isRecentsVisible) {
             val enteringFreshSession = !isRecentsSessionActive
@@ -358,44 +418,35 @@ class AppLockAccessibilityService : AccessibilityService() {
                         lastLockedMatchMs = now
                         probe.lockedCardRects
                     }
-                    // Keep privacy cover briefly while cards glide across transient animation frames
+                    // Brief glide buffer ONLY during a rapid frame drop (never a fake static center box)
                     lastMatchedLockedRects.isNotEmpty() &&
-                        (now - lastLockedMatchMs) <= MASK_RETENTION_GRACE_MS &&
+                        (now - lastLockedMatchMs) <= MASK_GLIDE_RETENTION_MS &&
                         !probe.sawAnyLabeledCard -> {
                         lastMatchedLockedRects
                     }
-                    // Frame-0 pre-cover when zooming directly out of a locked app before labels settle
-                    !probe.sawAnyLabeledCard && lastNonLauncherPackage in lockedPackages -> {
-                        val fallback = listOf(computeFallbackCenterCardRect(probe.closeAllTopPx))
-                        lastMatchedLockedRects = fallback
-                        lastLockedMatchMs = now
-                        fallback
-                    }
                     else -> {
-                        // Only unlocked cards are currently visible in Recents
+                        // Unlocked cards only (or no locked card currently on screen) -> show nothing
                         lastMatchedLockedRects = emptyList()
                         emptyList()
                     }
                 }
             }
 
-            if (scheduleSettle && currentSettings.recentsPrivacyMode == RecentsPrivacyMode.PER_CARD) {
-                scheduleRecentsSettleChecks()
-            }
-
-            // Paint immediately on main thread (onAccessibilityEvent already runs on main looper)
             overlayController?.dismissOverlay()
             recentsCoverController?.updateMasks(
                 rects = masksToShow,
                 keepAttachedWhenEmpty = true
             )
+
+            // Keep live 32ms card tracking active strictly while Recents is visible
+            ensureLiveTrackerRunning()
             return true
         }
 
         if (isRecentsSessionActive || recentsCoverController?.isShowing == true) {
             val elapsed = now - lastRecentsConfirmedMs
             if (elapsed >= RECENTS_DISMISS_GRACE_MS) {
-                resetRecentsSession()
+                stopRecentsSession()
                 recentsCoverController?.dismissCover()
             } else {
                 return true
@@ -404,23 +455,78 @@ class AppLockAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun scheduleRecentsSettleChecks() {
-        mainHandler.removeCallbacks(settleProbeRunnable)
-        mainHandler.postDelayed(settleProbeRunnable, SETTLE_PROBE_FIRST_MS)
-        mainHandler.postDelayed(settleProbeRunnable, SETTLE_PROBE_SECOND_MS)
+    private fun ensureLiveTrackerRunning() {
+        if (!isLiveTrackerScheduled && isRecentsSessionActive) {
+            isLiveTrackerScheduled = true
+            mainHandler.postDelayed(liveRecentsTrackerRunnable, LIVE_TRACKER_INTERVAL_MS)
+        }
     }
 
-    private fun resetRecentsSession() {
+    private fun stopRecentsSession() {
         isRecentsSessionActive = false
+        isLiveTrackerScheduled = false
         lastRecentsConfirmedMs = 0L
         lastLockedMatchMs = 0L
         lastMatchedLockedRects = emptyList()
-        mainHandler.removeCallbacks(settleProbeRunnable)
+        mainHandler.removeCallbacks(liveRecentsTrackerRunnable)
+    }
+
+    private fun isEventFromNotificationOrSystemShade(event: AccessibilityEvent): Boolean {
+        val cls = event.className?.toString().orEmpty().lowercase()
+        val desc = event.contentDescription?.toString().orEmpty().lowercase()
+        val txt = event.text?.joinToString(" ").orEmpty().lowercase()
+        return SYSTEM_UI_SHADE_KEYWORDS.any { kw ->
+            cls.contains(kw) || desc.contains(kw) || txt.contains(kw)
+        }
+    }
+
+    /**
+     * Universally detects expanded Notification Panel, Quick Settings, or Samsung Control Center
+     * across all languages by checking for any visible com.android.systemui overlay window that
+     * spans at least 30% of screen height (collapsed status/nav bars are ~4% of screen height).
+     */
+    private fun isSystemShadeWindowVisible(): Boolean {
+        val (screenW, screenH) = resolveScreenSizePx()
+        val minShadeH = (screenH * 0.30f).toInt()
+        val minShadeW = (screenW * 0.50f).toInt()
+        return runCatching {
+            val winList = windows ?: return@runCatching false
+            for (win in winList) {
+                val winTitle = win.title?.toString().orEmpty().lowercase()
+                val root = win.root
+                val rootPkg = root?.packageName?.toString().orEmpty()
+                try {
+                    if (rootPkg == SYSTEM_UI_PACKAGE) {
+                        if (SYSTEM_UI_SHADE_KEYWORDS.any { winTitle.contains(it) }) {
+                            val b = Rect()
+                            win.getBoundsInScreen(b)
+                            if (b.height() >= minShadeH) {
+                                return@runCatching true
+                            }
+                        }
+                        val bounds = Rect()
+                        win.getBoundsInScreen(bounds)
+                        if (bounds.height() >= minShadeH && bounds.width() >= minShadeW) {
+                            return@runCatching true
+                        }
+                    }
+                } finally {
+                    @Suppress("DEPRECATION")
+                    runCatching { root?.recycle() }
+                }
+            }
+            false
+        }.getOrDefault(false)
     }
 
     private fun probeRecentsState(event: AccessibilityEvent?): RecentsProbeResult {
+        val (screenW, screenH) = resolveScreenSizePx()
+        val minShadeH = (screenH * 0.30f).toInt()
+        val minShadeW = (screenW * 0.50f).toInt()
+
         val className = event?.className?.toString().orEmpty().lowercase()
-        val eventMetaText = if (event != null) {
+        val eventPkg = event?.packageName?.toString().orEmpty()
+        val eventMetaText = if (event != null && eventPkg in launcherPackages) {
             buildString {
                 event.contentDescription?.let { append(it).append(' ') }
                 event.text?.forEach { append(it).append(' ') }
@@ -429,36 +535,60 @@ class AppLockAccessibilityService : AccessibilityService() {
             ""
         }
 
-        var detected = RECENTS_CLASS_KEYWORDS.any { className.contains(it) } ||
-            RECENTS_TEXT_KEYWORDS.any { eventMetaText.contains(it) }
+        var detected = (eventPkg in launcherPackages) && (
+            RECENTS_CLASS_KEYWORDS.any { className.contains(it) } ||
+                RECENTS_TEXT_KEYWORDS.any { eventMetaText.contains(it) }
+            )
         var closeAllTopPx: Int? = null
         var sawAnyLabeledCard = false
         val matchedRects = mutableListOf<Rect>()
 
-        // Strictly collect interactive window roots belonging ONLY to Launcher / SystemUI
+        // Strictly inspect windows: reject if Notification Shade / Quick Settings is expanded,
+        // and collect ONLY Launcher roots (NEVER com.android.systemui).
         val candidateRoots = mutableListOf<AccessibilityNodeInfo>()
+        var shadeBlocking = false
         runCatching {
             windows?.forEach { win ->
                 val winTitle = win.title?.toString().orEmpty().lowercase()
                 val root = win.root
                 val rootPkg = root?.packageName?.toString().orEmpty()
-                if (rootPkg in launcherAndSystemPackages) {
+                if (rootPkg == SYSTEM_UI_PACKAGE) {
+                    val b = Rect()
+                    win.getBoundsInScreen(b)
+                    if (b.height() >= minShadeH && b.width() >= minShadeW) {
+                        shadeBlocking = true
+                    }
+                    @Suppress("DEPRECATION")
+                    runCatching { root?.recycle() }
+                } else if (rootPkg in launcherPackages && root != null) {
                     if (RECENTS_TEXT_KEYWORDS.any { winTitle.contains(it) }) {
                         detected = true
                     }
                     candidateRoots.add(root)
                 } else {
                     @Suppress("DEPRECATION")
-                    root?.recycle()
+                    runCatching { root?.recycle() }
                 }
             }
+        }
+
+        if (shadeBlocking) {
+            candidateRoots.forEach { node ->
+                @Suppress("DEPRECATION")
+                runCatching { node.recycle() }
+            }
+            return RecentsProbeResult(isRecentsVisible = false, isSystemShadeBlocking = true)
         }
 
         if (candidateRoots.isEmpty()) {
             runCatching {
                 val activeRoot = rootInActiveWindow
                 val activePkg = activeRoot?.packageName?.toString().orEmpty()
-                if (activePkg in launcherAndSystemPackages) {
+                if (activePkg == SYSTEM_UI_PACKAGE) {
+                    shadeBlocking = true
+                    @Suppress("DEPRECATION")
+                    activeRoot?.recycle()
+                } else if (activePkg in launcherPackages && activeRoot != null) {
                     candidateRoots.add(activeRoot)
                 } else {
                     @Suppress("DEPRECATION")
@@ -467,11 +597,13 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
         }
 
-        val (screenW, screenH) = resolveScreenSizePx()
+        if (shadeBlocking) {
+            return RecentsProbeResult(isRecentsVisible = false, isSystemShadeBlocking = true)
+        }
 
         try {
             for (root in candidateRoots) {
-                val rootProbe = inspectLauncherRootSinglePass(
+                val rootProbe = inspectLauncherRootForRecents(
                     root = root,
                     screenW = screenW,
                     screenH = screenH,
@@ -504,15 +636,13 @@ class AppLockAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Single-pass bounded traversal on a Launcher / SystemUI root that simultaneously:
-     *  1) Confirms Recents visibility & locates the "Close all" safe bottom bound.
-     *  2) Matches locked cards TOP-DOWN (TaskView container -> descendant header/icon labels)
-     *     even when side-peeking cards have off-screen icons.
-     *  3) Matches locked cards BOTTOM-UP (header/icon node matching a locked app -> walk up
-     *     1..4 parents to enclosing card container & sibling snapshot Rect), which handles
-     *     Samsung One UI layouts where labels sit outside the snapshot node.
+     * Fast Launcher-only Recents scanner:
+     *  1) Directly queries overview_panel / recents_view + close_all on the launcher package
+     *     to skip 200+ hidden Home Workspace icons in O(1).
+     *  2) Scans ONLY visible Recents containers (pruning invisible Home Workspace subtrees)
+     *     and matches locked app cards bidirectionally (top-down & bottom-up).
      */
-    private fun inspectLauncherRootSinglePass(
+    private fun inspectLauncherRootForRecents(
         root: AccessibilityNodeInfo,
         screenW: Int,
         screenH: Int,
@@ -522,18 +652,141 @@ class AppLockAccessibilityService : AccessibilityService() {
         var closeAllTopPx: Int? = null
         var sawAnyLabeledCard = false
         val lockedRects = mutableListOf<Rect>()
+        val rootPkg = root.packageName?.toString().orEmpty()
+
+        // Step A: Direct O(1) lookup for "Close all" button on Launcher
+        if (rootPkg.isNotEmpty()) {
+            for (suffix in DIRECT_CLOSE_ALL_SUFFIXES) {
+                val matches = runCatching {
+                    root.findAccessibilityNodeInfosByViewId(rootPkg + suffix)
+                }.getOrNull()
+                if (!matches.isNullOrEmpty()) {
+                    for (node in matches) {
+                        if (node.isVisibleToUser) {
+                            foundRecents = true
+                            val rect = Rect()
+                            node.getBoundsInScreen(rect)
+                            if (rect.top > (screenH * 0.40f).toInt()) {
+                                closeAllTopPx = rect.top
+                            }
+                        }
+                        @Suppress("DEPRECATION")
+                        runCatching { node.recycle() }
+                    }
+                    if (closeAllTopPx != null) break
+                }
+            }
+        }
+
+        // Fast-path for Full Shield mode: once Recents + Close all top bound are confirmed, done!
+        if (currentSettings.recentsPrivacyMode == RecentsPrivacyMode.FULL_SHIELD &&
+            foundRecents && closeAllTopPx != null
+        ) {
+            return RecentsProbeResult(
+                isRecentsVisible = true,
+                closeAllTopPx = closeAllTopPx
+            )
+        }
+
+        // Step B: Direct O(1) jump into overview_panel / recents_view (skips hidden Home Workspace!)
+        val directContainers = mutableListOf<AccessibilityNodeInfo>()
+        if (rootPkg.isNotEmpty()) {
+            for (suffix in DIRECT_RECENTS_CONTAINER_SUFFIXES) {
+                val matches = runCatching {
+                    root.findAccessibilityNodeInfosByViewId(rootPkg + suffix)
+                }.getOrNull()
+                if (!matches.isNullOrEmpty()) {
+                    for (node in matches) {
+                        if (node.isVisibleToUser) {
+                            foundRecents = true
+                            directContainers.add(node)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            runCatching { node.recycle() }
+                        }
+                    }
+                    if (directContainers.isNotEmpty()) break
+                }
+            }
+        }
+
+        if (directContainers.isNotEmpty()) {
+            try {
+                for (container in directContainers) {
+                    val sub = scanVisibleSubtreeForLockedCards(
+                        startNode = container,
+                        screenW = screenW,
+                        screenH = screenH,
+                        knownRecents = true
+                    )
+                    if (sub.sawAnyLabeledCard) sawAnyLabeledCard = true
+                    if (closeAllTopPx == null && sub.closeAllTopPx != null) {
+                        closeAllTopPx = sub.closeAllTopPx
+                    }
+                    lockedRects.addAll(sub.lockedCardRects)
+                }
+            } finally {
+                directContainers.forEach { node ->
+                    @Suppress("DEPRECATION")
+                    runCatching { node.recycle() }
+                }
+            }
+
+            return RecentsProbeResult(
+                isRecentsVisible = foundRecents,
+                lockedCardRects = lockedRects,
+                sawAnyLabeledCard = sawAnyLabeledCard,
+                closeAllTopPx = closeAllTopPx
+            )
+        }
+
+        // Step C: Fallback pruned BFS on root (strictly prunes !isVisibleToUser Workspace subtrees)
+        val fallback = scanVisibleSubtreeForLockedCards(
+            startNode = root,
+            screenW = screenW,
+            screenH = screenH,
+            knownRecents = foundRecents
+        )
+        return RecentsProbeResult(
+            isRecentsVisible = foundRecents || fallback.isRecentsVisible,
+            lockedCardRects = if (foundRecents || fallback.isRecentsVisible) fallback.lockedCardRects else emptyList(),
+            sawAnyLabeledCard = fallback.sawAnyLabeledCard,
+            closeAllTopPx = closeAllTopPx ?: fallback.closeAllTopPx
+        )
+    }
+
+    /**
+     * Scans a visible Launcher/Recents subtree while strictly pruning invisible Home Workspace
+     * branches, locating every visible locked app card (including side-peeking cards).
+     */
+    private fun scanVisibleSubtreeForLockedCards(
+        startNode: AccessibilityNodeInfo,
+        screenW: Int,
+        screenH: Int,
+        knownRecents: Boolean
+    ): RecentsProbeResult {
+        var foundRecents = knownRecents
+        var closeAllTopPx: Int? = null
+        var sawAnyLabeledCard = false
+        val lockedRects = mutableListOf<Rect>()
         val labels = lockedAppLabels
 
         val density = resources.displayMetrics.density
-        val minCardW = (24f * density).toInt()
-        val minCardH = (screenH * 0.24f).toInt()
+        val minCardW = (20f * density).toInt()
+        val minCardH = (screenH * 0.22f).toInt()
         val maxCardH = (screenH * 0.96f).toInt()
 
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         var visited = 0
-        val rootChildren = root.childCount.coerceAtMost(28)
-        for (i in 0 until rootChildren) {
-            root.getChild(i)?.let { queue.add(it to 1) }
+        val startChildren = startNode.childCount.coerceAtMost(32)
+        for (i in 0 until startChildren) {
+            val child = startNode.getChild(i) ?: continue
+            if (child.isVisibleToUser || knownRecents) {
+                queue.add(child to 1)
+            } else {
+                @Suppress("DEPRECATION")
+                runCatching { child.recycle() }
+            }
         }
 
         while (queue.isNotEmpty() && visited < MAX_TREE_NODES_INSPECTED) {
@@ -541,6 +794,7 @@ class AppLockAccessibilityService : AccessibilityService() {
             visited++
             var matchedCardHere = false
             try {
+                val visible = node.isVisibleToUser
                 val resId = node.viewIdResourceName.orEmpty().lowercase()
                 val cls = node.className?.toString().orEmpty().lowercase()
                 val desc = node.contentDescription?.toString().orEmpty()
@@ -558,12 +812,12 @@ class AppLockAccessibilityService : AccessibilityService() {
                 val visH = visBottom - visTop
                 val intersectsScreen = visW > 0 && visH > 0
 
-                if (node.isVisibleToUser) {
+                if (visible) {
                     if (resId.isNotEmpty() && RECENTS_VIEW_ID_TOKENS.any { resId.contains(it) }) {
                         foundRecents = true
                         if (closeAllTopPx == null &&
                             CLOSE_ALL_VIEW_ID_TOKENS.any { resId.contains(it) } &&
-                            bounds.top > 0
+                            bounds.top > (screenH * 0.40f).toInt()
                         ) {
                             closeAllTopPx = bounds.top
                         }
@@ -577,10 +831,8 @@ class AppLockAccessibilityService : AccessibilityService() {
                         foundRecents = true
                         if (closeAllTopPx == null &&
                             (lowerTxt.trim() == "close all" ||
-                                lowerTxt.trim() == "clear all" ||
-                                lowerDesc.trim() == "close all" ||
-                                lowerDesc.trim() == "clear all") &&
-                            bounds.top > 0
+                                lowerDesc.trim() == "close all") &&
+                            bounds.top > (screenH * 0.40f).toInt()
                         ) {
                             closeAllTopPx = bounds.top
                         }
@@ -637,10 +889,20 @@ class AppLockAccessibilityService : AccessibilityService() {
                     }
                 }
 
-                if (!matchedCardHere && depth < MAX_TREE_DEPTH) {
-                    val count = node.childCount.coerceAtMost(18)
+                // Prune invisible subtrees outside known Recents containers so hidden Home icons cost 0 nodes
+                val shouldDescend = !matchedCardHere &&
+                    depth < MAX_TREE_DEPTH &&
+                    (visible || (knownRecents && intersectsScreen))
+                if (shouldDescend) {
+                    val count = node.childCount.coerceAtMost(20)
                     for (i in 0 until count) {
-                        node.getChild(i)?.let { queue.add(it to (depth + 1)) }
+                        val child = node.getChild(i) ?: continue
+                        if (child.isVisibleToUser || knownRecents) {
+                            queue.add(child to (depth + 1))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            runCatching { child.recycle() }
+                        }
                     }
                 }
             } finally {
@@ -708,8 +970,6 @@ class AppLockAccessibilityService : AccessibilityService() {
                     visBottom > (screenH * 0.22f).toInt()
                 ) {
                     val snapshot = findBestSnapshotRect(current, bounds, screenW, screenH)
-                    // If no dedicated snapshot child was found and label sits neatly at top header,
-                    // trim just the tiny icon header if card body below it is still large.
                     if (snapshot == bounds &&
                         labelBounds.bottom > bounds.top &&
                         labelBounds.bottom < bounds.top + (screenH * 0.12f).toInt() &&
@@ -791,7 +1051,7 @@ class AppLockAccessibilityService : AccessibilityService() {
         }
 
         val minSnapH = (screenH * 0.20f).toInt()
-        val minSnapW = (20f * resources.displayMetrics.density).toInt()
+        val minSnapW = (18f * resources.displayMetrics.density).toInt()
         val count = cardNode.childCount.coerceAtMost(12)
         for (i in 0 until count) {
             val child = cardNode.getChild(i) ?: continue
@@ -862,8 +1122,8 @@ class AppLockAccessibilityService : AccessibilityService() {
             (screenH * 0.80f).toInt()
         }
         val padPx = (2f * density).toInt()
-        val minKeepW = (20f * density).toInt()
-        val minKeepH = (110f * density).toInt()
+        val minKeepW = (18f * density).toInt()
+        val minKeepH = (100f * density).toInt()
 
         val clipped = rects.mapNotNull { r ->
             val l = (r.left - padPx).coerceIn(0, screenW)
@@ -911,20 +1171,6 @@ class AppLockAccessibilityService : AccessibilityService() {
         return Rect(sideMarginPx, topPx, (screenW - sideMarginPx).coerceAtLeast(sideMarginPx + 100), bottomPx)
     }
 
-    private fun computeFallbackCenterCardRect(closeAllTopPx: Int?): Rect {
-        val (screenW, screenH) = resolveScreenSizePx()
-        val left = (screenW * 0.16f).toInt()
-        val right = (screenW * 0.84f).toInt()
-        val top = (screenH * 0.16f).toInt()
-        val gapPx = (14f * resources.displayMetrics.density).toInt()
-        val bottom = if (closeAllTopPx != null && closeAllTopPx > (screenH * 0.50f).toInt()) {
-            (closeAllTopPx - gapPx).coerceAtMost((screenH * 0.76f).toInt())
-        } else {
-            (screenH * 0.74f).toInt()
-        }
-        return Rect(left, top, right, bottom)
-    }
-
     private fun buildLockedLabelSet(app: AegisLockApplication, packages: Set<String>): Set<String> {
         val scanner = app.installedAppsScanner
         val set = LinkedHashSet<String>()
@@ -957,13 +1203,17 @@ class AppLockAccessibilityService : AccessibilityService() {
         runCatching {
             val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             val resolved = packageManager.resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)
-            resolved?.activityInfo?.packageName?.let { result.add(it) }
+            resolved?.activityInfo?.packageName?.let { pkg ->
+                if (pkg != SYSTEM_UI_PACKAGE) {
+                    result.add(pkg)
+                }
+            }
         }
         return result
     }
 
     override fun onInterrupt() {
-        resetRecentsSession()
+        stopRecentsSession()
         mainHandler.post {
             overlayController?.dismissOverlay()
             recentsCoverController?.dismissCover()
@@ -982,7 +1232,7 @@ class AppLockAccessibilityService : AccessibilityService() {
 
     private fun cleanup() {
         _isConnected.value = false
-        resetRecentsSession()
+        stopRecentsSession()
         mainHandler.post {
             overlayController?.dismissOverlay()
             recentsCoverController?.dismissCover()

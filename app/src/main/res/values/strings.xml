@@ -51,8 +51,8 @@
     <string name="settings_guard_on">Active · Zero notification &amp; Recents shield</string>
     <string name="settings_guard_off">Off · Tap to enable in Accessibility</string>
     <string name="settings_recents_mode_title">Recents Privacy Shield</string>
-    <string name="settings_recents_mode_full">Full Shield · Always covers Close apps cards when any app is locked</string>
-    <string name="settings_recents_mode_per_card">Per-Card Smart · Masks only matched locked cards</string>
+    <string name="settings_recents_mode_full">Full Shield · Covers entire Close apps area above Close all</string>
+    <string name="settings_recents_mode_per_card">Per-Card Smart (Default) · Tracks &amp; moves with each locked app card</string>
     <string name="settings_battery_title">Background Protection</string>
     <string name="settings_battery_unrestricted">Unrestricted · Protected from system sleep</string>
     <string name="settings_battery_restricted">Tap to set Battery → Unrestricted so lock never stops</string>

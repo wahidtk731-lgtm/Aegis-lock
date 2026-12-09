@@ -37,12 +37,12 @@ enum class AppStealthMode(val storageKey: String) {
 }
 
 enum class RecentsPrivacyMode(val storageKey: String) {
-    FULL_SHIELD("FULL_SHIELD"),
-    PER_CARD("PER_CARD");
+    PER_CARD("PER_CARD"),
+    FULL_SHIELD("FULL_SHIELD");
 
     companion object {
         fun fromKey(key: String?): RecentsPrivacyMode =
-            entries.firstOrNull { it.storageKey == key } ?: FULL_SHIELD
+            entries.firstOrNull { it.storageKey == key } ?: PER_CARD
     }
 }
 
@@ -62,7 +62,7 @@ data class SecuritySettings(
     val hasCameraFaceEnrolled: Boolean = false,
     val lockBackgroundStyle: LockBackgroundStyle = LockBackgroundStyle.PITCH_BLACK,
     val lockBackgroundDim: Float = 0.45f,
-    val recentsPrivacyMode: RecentsPrivacyMode = RecentsPrivacyMode.FULL_SHIELD,
+    val recentsPrivacyMode: RecentsPrivacyMode = RecentsPrivacyMode.PER_CARD,
     val protectionEnabled: Boolean = true,
     val relockMode: RelockMode = RelockMode.IMMEDIATE,
     val relockTimerMinutes: Int = 5,
