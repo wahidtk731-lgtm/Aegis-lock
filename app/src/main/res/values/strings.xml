@@ -28,9 +28,7 @@
     <string name="action_confirm">Confirm</string>
 
     <!-- Recents Privacy Cover -->
-    <string name="recents_cover_title">Locked Apps Hidden</string>
-    <string name="recents_cover_subtitle">Preview concealed for privacy</string>
-    <string name="recents_cover_go_home">Go Home</string>
+    <string name="recents_privacy_label">Privacy</string>
 
     <!-- Apps Screen -->
     <string name="apps_search_hint">Search user &amp; system apps</string>

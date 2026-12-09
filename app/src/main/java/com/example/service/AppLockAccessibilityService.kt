@@ -7,9 +7,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.InputMethodManager
@@ -28,11 +31,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Zero-notification, zero-polling, event-driven app lock & Recents privacy guard.
- *  1) Attaches a 100% solid pitch-black Liquid Glass lock overlay directly over locked apps.
- *  2) Detects Samsung One UI & Android Recents ("Close all") windows strictly on the Home Launcher /
- *     SystemUI window hierarchy (never inspecting user apps) and covers app preview cards while
- *     keeping "Close all" visible and tappable whenever at least one app is locked.
+ * Zero-notification, zero-polling, event-driven app lock & per-card Recents privacy guard.
+ *  1) Attaches a 100% opaque lock overlay directly over locked apps.
+ *  2) Detects Samsung One UI & Android Recents ("Close all") strictly on the Home Launcher /
+ *     SystemUI hierarchy, finds the exact on-screen preview card bounds of LOCKED apps only
+ *     (leaving unlocked apps untouched), and masks them with pitch-black "Privacy" cards whose
+ *     touches pass through so tapping any locked card opens it straight into the lock screen.
  */
 class AppLockAccessibilityService : AccessibilityService() {
 
@@ -90,6 +94,22 @@ class AppLockAccessibilityService : AccessibilityService() {
             "sec_clear_all"
         )
 
+        private val TASK_CARD_ID_TOKENS = listOf(
+            "task_view",
+            "recent_task",
+            "task_item",
+            "task_card",
+            "recents_task"
+        )
+
+        private val SNAPSHOT_ID_TOKENS = listOf(
+            "snapshot",
+            "thumbnail",
+            "task_thumbnail",
+            "task_view_thumbnail",
+            "preview"
+        )
+
         private val EXACT_RECENTS_VIEW_IDS = listOf(
             "com.sec.android.app.launcher:id/clear_all",
             "com.sec.android.app.launcher:id/clear_all_button",
@@ -105,14 +125,16 @@ class AppLockAccessibilityService : AccessibilityService() {
             "com.android.systemui:id/dismiss_task"
         )
 
-        private const val CONTENT_PROBE_THROTTLE_MS = 55L
-        private const val RECENTS_DISMISS_GRACE_MS = 260L
-        private const val MAX_TREE_NODES_INSPECTED = 60
-        private const val MAX_TREE_DEPTH = 4
+        private const val CONTENT_PROBE_THROTTLE_MS = 28L
+        private const val RECENTS_DISMISS_GRACE_MS = 240L
+        private const val MAX_TREE_NODES_INSPECTED = 140
+        private const val MAX_TREE_DEPTH = 7
     }
 
     private data class RecentsProbeResult(
         val isRecentsVisible: Boolean,
+        val lockedCardRects: List<Rect> = emptyList(),
+        val sawAnyLabeledCard: Boolean = false,
         val closeAllTopPx: Int? = null
     )
 
@@ -123,6 +145,9 @@ class AppLockAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lockedPackages: Set<String> = emptySet()
+
+    @Volatile
+    private var lockedAppLabels: Set<String> = emptySet()
 
     @Volatile
     private var currentSettings: SecuritySettings = SecuritySettings()
@@ -138,6 +163,9 @@ class AppLockAccessibilityService : AccessibilityService() {
 
     @Volatile
     private var lastRecentsConfirmedMs: Long = 0L
+
+    @Volatile
+    private var lastNonLauncherPackage: String? = null
 
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -163,10 +191,7 @@ class AppLockAccessibilityService : AccessibilityService() {
             app = app,
             onNavigateHome = { performGlobalAction(GLOBAL_ACTION_HOME) }
         )
-        recentsCoverController = RecentsPrivacyOverlayController(
-            serviceContext = this,
-            onGoHome = { performGlobalAction(GLOBAL_ACTION_HOME) }
-        )
+        recentsCoverController = RecentsPrivacyOverlayController(serviceContext = this)
 
         ignoredInputMethods = runCatching {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -193,6 +218,7 @@ class AppLockAccessibilityService : AccessibilityService() {
                 packages to settings
             }.collectLatest { (packages, settings) ->
                 lockedPackages = packages
+                lockedAppLabels = buildLockedLabelSet(app, packages)
                 currentSettings = settings
             }
         }
@@ -203,7 +229,8 @@ class AppLockAccessibilityService : AccessibilityService() {
         val type = event.eventType
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             type != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
-            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            type != AccessibilityEvent.TYPE_VIEW_SCROLLED
         ) {
             return
         }
@@ -213,11 +240,17 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         val pkg = event.packageName?.toString().orEmpty()
 
-        // Fast-path: NEVER inspect content-changed events for user/system apps (only Launcher/SystemUI)
-        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+        // Fast-path: NEVER inspect content/scroll events for user or system apps (Launcher/SystemUI only)
+        if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+            type == AccessibilityEvent.TYPE_VIEW_SCROLLED
+        ) {
             if (pkg !in launcherAndSystemPackages || lockedPackages.isEmpty()) return
             val now = SystemClock.elapsedRealtime()
-            if (now - lastContentProbeMs < CONTENT_PROBE_THROTTLE_MS) return
+            if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+                now - lastContentProbeMs < CONTENT_PROBE_THROTTLE_MS
+            ) {
+                return
+            }
             lastContentProbeMs = now
             evaluateRecentsOnLauncher(event)
             return
@@ -233,7 +266,6 @@ class AppLockAccessibilityService : AccessibilityService() {
             val handledRecents = evaluateRecentsOnLauncher(event)
             if (handledRecents) return
 
-            // Ignore non-recents SystemUI overlays (volume slider, notification shade)
             if (pkg == "com.android.systemui" || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
                 return
             }
@@ -241,10 +273,13 @@ class AppLockAccessibilityService : AccessibilityService() {
 
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || pkg.isEmpty()) return
 
-        // User switched into a real non-launcher app -> immediately dismiss any Recents cover
-        if (pkg !in launcherAndSystemPackages && recentsCoverController?.isShowing == true) {
-            lastRecentsConfirmedMs = 0L
-            mainHandler.post { recentsCoverController?.dismissCover() }
+        // User switched into a real non-launcher app -> immediately dismiss any Recents card masks
+        if (pkg !in launcherAndSystemPackages) {
+            lastNonLauncherPackage = pkg
+            if (recentsCoverController?.isShowing == true) {
+                lastRecentsConfirmedMs = 0L
+                mainHandler.post { recentsCoverController?.dismissCover() }
+            }
         }
 
         val app = application as AegisLockApplication
@@ -275,8 +310,8 @@ class AppLockAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Checks strictly Launcher / SystemUI windows for Recents ("Close all") markers.
-     * Returns true when Recents is active and the black privacy cover is displayed.
+     * Checks strictly Launcher / SystemUI windows for Recents ("Close all") and extracts
+     * exact screen bounds of locked app cards ONLY.
      */
     private fun evaluateRecentsOnLauncher(event: AccessibilityEvent): Boolean {
         if (lockedPackages.isEmpty()) {
@@ -293,22 +328,29 @@ class AppLockAccessibilityService : AccessibilityService() {
             lastRecentsConfirmedMs = now
             val app = application as AegisLockApplication
             app.relockEngine.lockAllNow()
+
+            val masksToShow = when {
+                probe.lockedCardRects.isNotEmpty() -> probe.lockedCardRects
+                // Only if OEM hides ALL card labels AND the user just came from a locked app:
+                // cover just the center Recents card area (never unlocked cards when labels exist).
+                !probe.sawAnyLabeledCard && lastNonLauncherPackage in lockedPackages ->
+                    listOf(computeFallbackCenterCardRect(probe.closeAllTopPx))
+                else -> emptyList()
+            }
+
             mainHandler.post {
                 overlayController?.dismissOverlay()
-                recentsCoverController?.showCover(probe.closeAllTopPx)
+                recentsCoverController?.updateMasks(masksToShow)
             }
             return true
         }
 
-        // Recents not detected on this launcher event -> dismiss only after grace window
-        // so Samsung One UI's opening redraw burst never flickers or prematurely closes the cover.
         if (recentsCoverController?.isShowing == true) {
             val elapsed = now - lastRecentsConfirmedMs
             if (elapsed >= RECENTS_DISMISS_GRACE_MS) {
                 lastRecentsConfirmedMs = 0L
                 mainHandler.post { recentsCoverController?.dismissCover() }
             } else {
-                // Keep cover steady during transition burst
                 return true
             }
         }
@@ -316,7 +358,6 @@ class AppLockAccessibilityService : AccessibilityService() {
     }
 
     private fun probeRecentsState(event: AccessibilityEvent): RecentsProbeResult {
-        // 1. Fast check on event metadata itself
         val className = event.className?.toString().orEmpty().lowercase()
         val eventMetaText = buildString {
             event.contentDescription?.let { append(it).append(' ') }
@@ -326,8 +367,10 @@ class AppLockAccessibilityService : AccessibilityService() {
         var detected = RECENTS_CLASS_KEYWORDS.any { className.contains(it) } ||
             RECENTS_TEXT_KEYWORDS.any { eventMetaText.contains(it) }
         var closeAllTopPx: Int? = null
+        var sawAnyLabeledCard = false
+        val matchedRects = mutableListOf<Rect>()
 
-        // 2. Check interactive windows belonging strictly to Launcher / SystemUI (never user apps)
+        // Strictly collect interactive window roots belonging ONLY to Launcher / SystemUI
         val candidateRoots = mutableListOf<AccessibilityNodeInfo>()
         runCatching {
             windows?.forEach { win ->
@@ -359,15 +402,15 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
         }
 
+        val (screenW, screenH) = resolveScreenSizePx()
+
         try {
             for (root in candidateRoots) {
-                val nodeProbe = inspectLauncherRootForRecents(root)
-                if (nodeProbe.isRecentsVisible) {
-                    detected = true
-                    if (nodeProbe.closeAllTopPx != null) {
-                        closeAllTopPx = nodeProbe.closeAllTopPx
-                    }
-                }
+                val rootProbe = inspectLauncherRootForRecents(root, screenW, screenH)
+                if (rootProbe.isRecentsVisible) detected = true
+                if (rootProbe.sawAnyLabeledCard) sawAnyLabeledCard = true
+                if (rootProbe.closeAllTopPx != null) closeAllTopPx = rootProbe.closeAllTopPx
+                matchedRects.addAll(rootProbe.lockedCardRects)
             }
         } finally {
             candidateRoots.forEach { node ->
@@ -376,15 +419,30 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
         }
 
+        val cleanRects = if (detected) {
+            deduplicateAndClipRects(matchedRects, screenW, screenH, closeAllTopPx)
+        } else {
+            emptyList()
+        }
+
         return RecentsProbeResult(
             isRecentsVisible = detected,
+            lockedCardRects = cleanRects,
+            sawAnyLabeledCard = sawAnyLabeledCard,
             closeAllTopPx = closeAllTopPx
         )
     }
 
-    private fun inspectLauncherRootForRecents(root: AccessibilityNodeInfo): RecentsProbeResult {
+    private fun inspectLauncherRootForRecents(
+        root: AccessibilityNodeInfo,
+        screenW: Int,
+        screenH: Int
+    ): RecentsProbeResult {
         var foundRecents = false
         var closeAllTopPx: Int? = null
+        var sawAnyLabeledCard = false
+        val lockedRects = mutableListOf<Rect>()
+        val labels = lockedAppLabels
 
         // A. Direct view ID lookup (fastest, language-independent)
         for (viewId in EXACT_RECENTS_VIEW_IDS) {
@@ -405,7 +463,7 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
         }
 
-        // B. Text lookup for "Close all" / "Clear all" (captures exact button top for height alignment)
+        // B. Text lookup for "Close all" / "Clear all"
         if (closeAllTopPx == null) {
             for (label in CLOSE_ALL_TEXT_LABELS) {
                 val matches = runCatching { root.findAccessibilityNodeInfosByText(label) }.getOrNull()
@@ -429,24 +487,26 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
         }
 
-        if (foundRecents && closeAllTopPx != null) {
-            return RecentsProbeResult(true, closeAllTopPx)
-        }
-
-        // C. Shallow BFS on Launcher/SystemUI node IDs only (catches localized One UI / OEM labels)
+        // C. Bounded BFS on Launcher/SystemUI nodes to confirm Recents and locate ONLY locked app cards
         val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
         var visited = 0
-        val childCount = root.childCount.coerceAtMost(24)
-        for (i in 0 until childCount) {
+        val rootChildren = root.childCount.coerceAtMost(24)
+        for (i in 0 until rootChildren) {
             root.getChild(i)?.let { queue.add(it to 1) }
         }
 
         while (queue.isNotEmpty() && visited < MAX_TREE_NODES_INSPECTED) {
             val (node, depth) = queue.removeFirst()
             visited++
+            var matchedCardHere = false
             try {
                 if (node.isVisibleToUser) {
                     val resId = node.viewIdResourceName.orEmpty().lowercase()
+                    val desc = node.contentDescription?.toString().orEmpty()
+                    val txt = node.text?.toString().orEmpty()
+                    val lowerDesc = desc.lowercase()
+                    val lowerTxt = txt.lowercase()
+
                     if (resId.isNotEmpty() && RECENTS_VIEW_ID_TOKENS.any { resId.contains(it) }) {
                         foundRecents = true
                         if (closeAllTopPx == null && CLOSE_ALL_VIEW_ID_TOKENS.any { resId.contains(it) }) {
@@ -455,21 +515,50 @@ class AppLockAccessibilityService : AccessibilityService() {
                             if (rect.top > 0) closeAllTopPx = rect.top
                         }
                     }
-                    if (!foundRecents) {
-                        val desc = node.contentDescription?.toString().orEmpty().lowercase()
-                        val txt = node.text?.toString().orEmpty().lowercase()
-                        if (RECENTS_TEXT_KEYWORDS.any { desc.contains(it) || txt.contains(it) }) {
-                            foundRecents = true
-                            if (closeAllTopPx == null && (txt == "close all" || txt == "clear all")) {
-                                val rect = Rect()
-                                node.getBoundsInScreen(rect)
-                                if (rect.top > 0) closeAllTopPx = rect.top
+
+                    if (!foundRecents && RECENTS_TEXT_KEYWORDS.any {
+                            lowerDesc.contains(it) || lowerTxt.contains(it)
+                        }
+                    ) {
+                        foundRecents = true
+                        if (closeAllTopPx == null && (lowerTxt == "close all" || lowerTxt == "clear all")) {
+                            val rect = Rect()
+                            node.getBoundsInScreen(rect)
+                            if (rect.top > 0) closeAllTopPx = rect.top
+                        }
+                    }
+
+                    // Check if this node is a Recents task preview card
+                    val bounds = Rect()
+                    node.getBoundsInScreen(bounds)
+                    val isCardSized = bounds.height() >= (screenH * 0.28f).toInt() &&
+                        bounds.height() <= (screenH * 0.80f).toInt() &&
+                        bounds.width() >= (screenW * 0.14f).toInt() &&
+                        bounds.width() <= (screenW * 0.96f).toInt() &&
+                        bounds.bottom > (screenH * 0.25f).toInt()
+
+                    val isTaskCardNode = isCardSized && (
+                        TASK_CARD_ID_TOKENS.any { resId.contains(it) } ||
+                            SNAPSHOT_ID_TOKENS.any { resId.contains(it) } ||
+                            (foundRecents && (desc.isNotBlank() || txt.isNotBlank()))
+                        )
+
+                    if (isTaskCardNode) {
+                        val candidateLabels = collectCardLabelCandidates(node, desc, txt)
+                        if (candidateLabels.isNotEmpty()) {
+                            sawAnyLabeledCard = true
+                            val isLockedCard = candidateLabels.any { matchesLockedLabel(it, labels) }
+                            if (isLockedCard) {
+                                val exactCardRect = findBestSnapshotRect(node, bounds, screenH)
+                                lockedRects.add(exactCardRect)
+                                matchedCardHere = true
                             }
                         }
                     }
                 }
-                if (depth < MAX_TREE_DEPTH && (!foundRecents || closeAllTopPx == null)) {
-                    val count = node.childCount.coerceAtMost(12)
+
+                if (!matchedCardHere && depth < MAX_TREE_DEPTH) {
+                    val count = node.childCount.coerceAtMost(14)
                     for (i in 0 until count) {
                         node.getChild(i)?.let { queue.add(it to (depth + 1)) }
                     }
@@ -480,14 +569,201 @@ class AppLockAccessibilityService : AccessibilityService() {
             }
         }
 
-        // Clean up any queued nodes remaining if we hit the budget early
         while (queue.isNotEmpty()) {
             val (leftover, _) = queue.removeFirst()
             @Suppress("DEPRECATION")
             runCatching { leftover.recycle() }
         }
 
-        return RecentsProbeResult(foundRecents, closeAllTopPx)
+        return RecentsProbeResult(
+            isRecentsVisible = foundRecents,
+            lockedCardRects = lockedRects,
+            sawAnyLabeledCard = sawAnyLabeledCard,
+            closeAllTopPx = closeAllTopPx
+        )
+    }
+
+    /**
+     * Collects label candidates from a Recents card node and its immediate header/icon children
+     * without descending deeply.
+     */
+    private fun collectCardLabelCandidates(
+        cardNode: AccessibilityNodeInfo,
+        ownDesc: String,
+        ownText: String
+    ): List<String> {
+        val out = mutableListOf<String>()
+        if (ownDesc.isNotBlank()) out.add(ownDesc)
+        if (ownText.isNotBlank()) out.add(ownText)
+
+        val count = cardNode.childCount.coerceAtMost(8)
+        for (i in 0 until count) {
+            val child = cardNode.getChild(i) ?: continue
+            try {
+                val cDesc = child.contentDescription?.toString().orEmpty()
+                val cTxt = child.text?.toString().orEmpty()
+                if (cDesc.isNotBlank()) out.add(cDesc)
+                if (cTxt.isNotBlank()) out.add(cTxt)
+
+                // One more shallow level for header rows wrapping icon + title
+                val subCount = child.childCount.coerceAtMost(4)
+                for (j in 0 until subCount) {
+                    val sub = child.getChild(j) ?: continue
+                    try {
+                        val sDesc = sub.contentDescription?.toString().orEmpty()
+                        val sTxt = sub.text?.toString().orEmpty()
+                        if (sDesc.isNotBlank()) out.add(sDesc)
+                        if (sTxt.isNotBlank()) out.add(sTxt)
+                    } finally {
+                        @Suppress("DEPRECATION")
+                        runCatching { sub.recycle() }
+                    }
+                }
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { child.recycle() }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Prefers the inner snapshot/thumbnail preview Rect inside a matched TaskView so the
+     * pitch-black "Privacy" card matches the rounded preview rectangle cleanly.
+     */
+    private fun findBestSnapshotRect(
+        cardNode: AccessibilityNodeInfo,
+        fallbackRect: Rect,
+        screenH: Int
+    ): Rect {
+        val ownRes = cardNode.viewIdResourceName.orEmpty().lowercase()
+        if (SNAPSHOT_ID_TOKENS.any { ownRes.contains(it) }) {
+            return Rect(fallbackRect)
+        }
+
+        val minSnapH = (screenH * 0.22f).toInt()
+        val count = cardNode.childCount.coerceAtMost(10)
+        for (i in 0 until count) {
+            val child = cardNode.getChild(i) ?: continue
+            try {
+                val cRes = child.viewIdResourceName.orEmpty().lowercase()
+                if (child.isVisibleToUser && SNAPSHOT_ID_TOKENS.any { cRes.contains(it) }) {
+                    val rect = Rect()
+                    child.getBoundsInScreen(rect)
+                    if (rect.height() >= minSnapH && rect.width() > 40) {
+                        return rect
+                    }
+                }
+            } finally {
+                @Suppress("DEPRECATION")
+                runCatching { child.recycle() }
+            }
+        }
+        return Rect(fallbackRect)
+    }
+
+    private fun matchesLockedLabel(rawCandidate: String, lockedLabels: Set<String>): Boolean {
+        val candidate = rawCandidate.trim().lowercase()
+        if (candidate.isEmpty()) return false
+        for (label in lockedLabels) {
+            if (label.isEmpty()) continue
+            if (candidate == label ||
+                candidate.startsWith("$label,") ||
+                candidate.startsWith("$label ") ||
+                candidate.endsWith(" $label") ||
+                candidate.contains(" $label,") ||
+                candidate.contains(", $label")
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun deduplicateAndClipRects(
+        rects: List<Rect>,
+        screenW: Int,
+        screenH: Int,
+        closeAllTopPx: Int?
+    ): List<Rect> {
+        if (rects.isEmpty()) return emptyList()
+        val gapPx = (8f * resources.displayMetrics.density).toInt()
+        val maxBottom = if (closeAllTopPx != null && closeAllTopPx > (screenH * 0.45f).toInt()) {
+            (closeAllTopPx - gapPx).coerceAtMost(screenH)
+        } else {
+            (screenH * 0.77f).toInt()
+        }
+        val padPx = (2f * resources.displayMetrics.density).toInt()
+
+        val clipped = rects.mapNotNull { r ->
+            val l = (r.left - padPx).coerceIn(0, screenW)
+            val t = (r.top - padPx).coerceIn(0, maxBottom)
+            val ri = (r.right + padPx).coerceIn(0, screenW)
+            val b = (r.bottom + padPx).coerceIn(0, maxBottom)
+            if (ri - l >= 36 && b - t >= 120) Rect(l, t, ri, b) else null
+        }
+
+        // Prefer tighter inner snapshot rects when two rects heavily overlap
+        val sorted = clipped.sortedBy { it.width() * it.height() }
+        val kept = mutableListOf<Rect>()
+        for (candidate in sorted) {
+            val overlapsExisting = kept.any { existing ->
+                val inter = Rect(candidate)
+                if (!inter.intersect(existing)) {
+                    false
+                } else {
+                    val interArea = inter.width().toLong() * inter.height().toLong()
+                    val minArea = minOf(
+                        candidate.width().toLong() * candidate.height().toLong(),
+                        existing.width().toLong() * existing.height().toLong()
+                    ).coerceAtLeast(1L)
+                    (interArea * 100L / minArea) >= 55L
+                }
+            }
+            if (!overlapsExisting) {
+                kept.add(candidate)
+            }
+        }
+        return kept
+    }
+
+    private fun computeFallbackCenterCardRect(closeAllTopPx: Int?): Rect {
+        val (screenW, screenH) = resolveScreenSizePx()
+        val left = (screenW * 0.16f).toInt()
+        val right = (screenW * 0.84f).toInt()
+        val top = (screenH * 0.16f).toInt()
+        val gapPx = (14f * resources.displayMetrics.density).toInt()
+        val bottom = if (closeAllTopPx != null && closeAllTopPx > (screenH * 0.50f).toInt()) {
+            (closeAllTopPx - gapPx).coerceAtMost((screenH * 0.76f).toInt())
+        } else {
+            (screenH * 0.74f).toInt()
+        }
+        return Rect(left, top, right, bottom)
+    }
+
+    private fun buildLockedLabelSet(app: AegisLockApplication, packages: Set<String>): Set<String> {
+        val scanner = app.installedAppsScanner
+        val set = mutableSetOf<String>()
+        for (pkg in packages) {
+            val label = scanner.getAppLabelSync(pkg).trim().lowercase()
+            if (label.length >= 2) {
+                set.add(label)
+            }
+        }
+        return set
+    }
+
+    private fun resolveScreenSizePx(): Pair<Int, Int> {
+        val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val b = wm.currentWindowMetrics.bounds
+            b.width().coerceAtLeast(360) to b.height().coerceAtLeast(640)
+        } else {
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay?.getRealMetrics(metrics)
+            metrics.widthPixels.coerceAtLeast(360) to metrics.heightPixels.coerceAtLeast(640)
+        }
     }
 
     private fun resolveLauncherPackages(): Set<String> {
