@@ -3,6 +3,7 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -56,6 +57,7 @@ import com.example.ui.components.PinVaultGateLayout
 import com.example.ui.components.rememberCooldownRemainingSeconds
 import com.example.ui.lock.FaceScanOutcome
 import com.example.ui.lock.FaceUnlockBridgeActivity
+import com.example.ui.screens.AboutScreen
 import com.example.ui.screens.AppsScreen
 import com.example.ui.screens.LockBackgroundScreen
 import com.example.ui.screens.SettingsScreen
@@ -65,7 +67,8 @@ import kotlinx.coroutines.launch
 private enum class VaultSubScreen {
     APPS,
     SETTINGS,
-    LOCK_BACKGROUND
+    LOCK_BACKGROUND,
+    ABOUT
 }
 
 class MainActivity : FragmentActivity() {
@@ -345,6 +348,7 @@ private fun AegisSingleScreenShell(
     val savedWallpaper by viewModel.customWallpaper.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val cameraPermissionDeniedMsg = stringResource(R.string.face_camera_permission_needed)
+    val linkOpenErrorMsg = stringResource(R.string.about_link_open_error)
 
     val deviceAdminLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -380,6 +384,7 @@ private fun AegisSingleScreenShell(
     BackHandler(enabled = currentScreen != VaultSubScreen.APPS) {
         currentScreen = when (currentScreen) {
             VaultSubScreen.LOCK_BACKGROUND -> VaultSubScreen.SETTINGS
+            VaultSubScreen.ABOUT -> VaultSubScreen.SETTINGS
             VaultSubScreen.SETTINGS -> VaultSubScreen.APPS
             VaultSubScreen.APPS -> VaultSubScreen.APPS
         }
@@ -387,6 +392,19 @@ private fun AegisSingleScreenShell(
 
     fun openAccessibilitySettings() {
         runCatching { context.startActivity(PermissionHelper.createAccessibilitySettingsIntent()) }
+    }
+
+    fun openExternalHttpsUrl(url: String) {
+        if (!url.startsWith("https://")) return
+        val launched = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.isSuccess
+        if (!launched) {
+            viewModel.showMessage(linkOpenErrorMsg)
+        }
     }
 
     LiquidGlassBackdrop {
@@ -464,6 +482,7 @@ private fun AegisSingleScreenShell(
                         },
                         onRemoveCameraFace = { viewModel.clearCameraFaceTemplate() },
                         onOpenLockBackground = { currentScreen = VaultSubScreen.LOCK_BACKGROUND },
+                        onOpenAbout = { currentScreen = VaultSubScreen.ABOUT },
                         onChangePin = { current, newPin -> viewModel.changeMasterPin(current, newPin) },
                         modifier = Modifier.padding(innerPadding)
                     )
@@ -480,6 +499,14 @@ private fun AegisSingleScreenShell(
                         },
                         onResetToBlack = { viewModel.resetLockBackgroundToBlack() },
                         onBack = { currentScreen = VaultSubScreen.SETTINGS },
+                        modifier = Modifier.padding(innerPadding)
+                    )
+                }
+
+                VaultSubScreen.ABOUT -> {
+                    AboutScreen(
+                        onBack = { currentScreen = VaultSubScreen.SETTINGS },
+                        onOpenExternalUrl = { url -> openExternalHttpsUrl(url) },
                         modifier = Modifier.padding(innerPadding)
                     )
                 }

@@ -112,4 +112,18 @@
     <string name="face_use_fingerprint">Fingerprint</string>
     <string name="face_use_pin">Use PIN</string>
     <string name="face_camera_permission_needed">Camera permission is needed for front-camera Face Unlock.</string>
+
+    <!-- About Screen -->
+    <string name="settings_about_title">About</string>
+    <string name="settings_about_subtitle">Aegis Lock · Made by Wahidk</string>
+    <string name="about_title">About</string>
+    <string name="about_made_by">Made by Wahidk</string>
+    <string name="about_tagline">Private, zero-notification app lock built for modern Android.</string>
+    <string name="about_connect_header">Connect</string>
+    <string name="about_github_title">GitHub</string>
+    <string name="about_github_handle">@wahidtk731-lgtm</string>
+    <string name="about_instagram_title">Instagram</string>
+    <string name="about_instagram_handle">@w4hid_05</string>
+    <string name="about_link_open_error">No browser or app available to open this link.</string>
+    <string name="about_version_format">Version %1$s</string>
 </resources>

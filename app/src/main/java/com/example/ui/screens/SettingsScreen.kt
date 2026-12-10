@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Shield
@@ -81,6 +82,7 @@ fun SettingsScreen(
     onEnrollCameraFace: () -> Unit,
     onRemoveCameraFace: () -> Unit,
     onOpenLockBackground: () -> Unit,
+    onOpenAbout: () -> Unit,
     onChangePin: suspend (currentPin: String, newPin: String) -> PinChangeResult,
     modifier: Modifier = Modifier
 ) {
@@ -452,6 +454,24 @@ fun SettingsScreen(
                         subtitle = stringResource(R.string.settings_change_pin_desc),
                         onClick = { showChangePinDialog = true },
                         testTag = "settings_change_pin_row",
+                        trailing = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    )
+
+                    GlassHairlineDivider()
+
+                    // 10. About Aegis Lock (Made by Wahidk + GitHub & Instagram links)
+                    GlassSettingRow(
+                        icon = Icons.Rounded.Info,
+                        title = stringResource(R.string.settings_about_title),
+                        subtitle = stringResource(R.string.settings_about_subtitle),
+                        onClick = onOpenAbout,
+                        testTag = "settings_about_row",
                         trailing = {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
